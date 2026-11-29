@@ -1004,20 +1004,22 @@ struct PhotosView: View {
         GeometryReader { geometry in
             let frame = geometry.frame(in: .global)
             let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-            let barHeight: CGFloat = if tabBarTop > 0 {
-                max(0, frame.maxY - tabBarTop)
-            } else if tabDestination == .library {
-                0
-            } else {
+            let fallbackBarHeight = if tabBarTop <= 0, tabDestination != .library {
                 TimelineRangeGridLayout.minimumBottomNavigationHeight(isPhone: isPhone, viewportSize: geometry.size)
+            } else {
+                CGFloat.zero
             }
+            let barHeight = TimelineRangeGridLayout.bottomContentInset(
+                frameBottom: frame.maxY, tabBarTop: tabBarTop, minimumBarHeight: fallbackBarHeight,
+                spacing: 0, hasBottomNavigation: timelineUsesTabBarClearance
+            )
             let topInset = libraryTimelineClearance?.top ?? (media.canDownloadAssets
                 ? TimelineMemoryLaneSafeArea.topInset(proposed: geometry.safeAreaInsets.top, window: windowTopInset)
                 : geometry.safeAreaInsets.top)
             let headerTop = topInset + MainTabHeaderMetrics.topPadding
             // Keep the row's scroll clearance while compact chrome hides it,
             // so showing the row does not move the timeline underneath it.
-            let bottomClearance = max(libraryTimelineClearance?.bottom ?? 0, isPhone ? barHeight : 0)
+            let bottomClearance = max(libraryTimelineClearance?.bottom ?? 0, barHeight)
             let reservesMemoryLane = semanticScale.isAssets
                 && navigationPath.isEmpty
                 && store.memoryLaneState == .loaded
@@ -1319,6 +1321,10 @@ struct PhotosView: View {
         isCollectionPageActive && (tabSelectionState.map { $0.selection == tabDestination } ?? true)
     }
 
+    private var timelineUsesTabBarClearance: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone || tabDestination != .library
+    }
+
     @ViewBuilder
     private func rangeDestination(_ route: PhotosRangeRoute) -> some View {
         let content = PhotosRangeAssetsView(
@@ -1327,6 +1333,7 @@ struct PhotosView: View {
             media: media,
             tabBarTop: tabBarTop,
             libraryTimelineClearance: libraryTimelineClearance,
+            hasBottomNavigation: timelineUsesTabBarClearance,
             assetLayout: presentation.preferences.assetLayout,
             onPinch: pinchLibraryRange,
             visibilityChanged: updateVisibility,

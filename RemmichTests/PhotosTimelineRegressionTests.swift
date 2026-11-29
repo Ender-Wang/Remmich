@@ -544,6 +544,24 @@ struct PhotosTimelineRegressionTests {
         ) == 0)
     }
 
+    @Test(arguments: [
+        CGSize(width: 834, height: 1194),
+        CGSize(width: 1194, height: 834),
+    ])
+    func tabletTimelineUsesMeasuredBottomTabBar(viewport: CGSize) {
+        let minimum = TimelineRangeGridLayout.minimumBottomNavigationHeight(isPhone: false, viewportSize: viewport)
+        let tabBarTop = viewport.height - 70
+        #expect(TimelineRangeGridLayout.bottomContentInset(
+            frameBottom: viewport.height, tabBarTop: tabBarTop, minimumBarHeight: minimum, spacing: 0
+        ) == 70)
+        #expect(TimelineRangeGridLayout.bottomContentInset(
+            frameBottom: viewport.height, tabBarTop: tabBarTop, minimumBarHeight: minimum, spacing: 20
+        ) == 90)
+        #expect(TimelineRangeGridLayout.bottomContentInset(
+            frameBottom: tabBarTop - 10, tabBarTop: tabBarTop, minimumBarHeight: minimum, spacing: 0
+        ) == 0)
+    }
+
     @Test func rangeCardOuterInsetsMatchTheTabBarClearance() {
         let phoneInset = TimelineRangeGridLayout.edgeInset(isPhone: true)
         #expect(phoneInset == 12)

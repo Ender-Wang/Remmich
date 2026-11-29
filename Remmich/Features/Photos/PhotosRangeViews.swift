@@ -470,8 +470,7 @@ private struct PhotosLibraryGroupedCatalogView: View {
                     isPhone: isPhone,
                     viewportSize: geometry.size
                 ),
-                spacing: edgeInset,
-                hasBottomNavigation: isPhone
+                spacing: edgeInset
             )
             let entries = catalog.entries
             let blocks = TimelineRangeMosaicPlanner.blocks(keys: entries.map(\.stableKey), layout: mosaicLayout)
@@ -729,6 +728,7 @@ struct PhotosRangeAssetsView: View {
     let media: MediaLibraryController
     var tabBarTop: CGFloat = 0
     var libraryTimelineClearance: EdgeInsets?
+    var hasBottomNavigation = true
     var assetLayout: PhotosAssetLayout = .square
     var onPinch: ((PhotosPinchGesture) -> Void)?
     var visibilityChanged: (String, MediaRequestDescriptor?) -> Void = { _, _ in }
@@ -796,20 +796,16 @@ struct PhotosRangeAssetsView: View {
             let isPhone = UIDevice.current.userInterfaceIdiom == .phone
             let edgeInset = TimelineRangeGridLayout.edgeInset(isPhone: isPhone)
             let globalFrame = geometry.frame(in: .global)
-            let bottomContentInset = if let libraryTimelineClearance {
-                max(libraryTimelineClearance.bottom, tabBarTop > 0 && isPhone ? globalFrame.maxY - tabBarTop : 0) + edgeInset
+            let minimumBarHeight = if libraryTimelineClearance == nil {
+                TimelineRangeGridLayout.minimumBottomNavigationHeight(isPhone: isPhone, viewportSize: geometry.size)
             } else {
-                TimelineRangeGridLayout.bottomContentInset(
-                    frameBottom: globalFrame.maxY,
-                    tabBarTop: tabBarTop,
-                    minimumBarHeight: TimelineRangeGridLayout.minimumBottomNavigationHeight(
-                        isPhone: isPhone,
-                        viewportSize: geometry.size
-                    ),
-                    spacing: edgeInset,
-                    hasBottomNavigation: isPhone
-                )
+                CGFloat.zero
             }
+            let barHeight = TimelineRangeGridLayout.bottomContentInset(
+                frameBottom: globalFrame.maxY, tabBarTop: tabBarTop, minimumBarHeight: minimumBarHeight,
+                spacing: 0, hasBottomNavigation: hasBottomNavigation
+            )
+            let bottomContentInset = max(libraryTimelineClearance?.bottom ?? 0, barHeight) + edgeInset
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
@@ -1585,8 +1581,7 @@ private struct PhotosRangeCardGrid<Item: Identifiable, Content: View>: View wher
                 minimumBarHeight: TimelineRangeGridLayout.minimumBottomNavigationHeight(
                     isPhone: isPhone, viewportSize: geometry.size
                 ),
-                spacing: edgeInset,
-                hasBottomNavigation: isPhone
+                spacing: edgeInset
             )
             let keys = items.map { String(describing: $0.id) }
             let mosaicLayout = TimelineRangeMosaicLayout.resolved(
