@@ -404,14 +404,17 @@ struct PhotosTimelineRegressionTests {
         #expect(TimelineGridOrder.columnCount(availableWidth: 402, minimumColumnWidth: 88, spacing: 12) == 4)
         #expect(TimelineGridOrder.columnCount(availableWidth: 820, minimumColumnWidth: 120, spacing: 24) == 5)
         #expect(TimelineGridOrder.columnCount(availableWidth: 1180, minimumColumnWidth: 120, spacing: 24) == 8)
-        #expect(TimelineGridOrder.timelineColumnCount(
-            availableSize: CGSize(width: 402, height: 874),
-            isPhone: true
-        ) == 5)
-        #expect(TimelineGridOrder.timelineColumnCount(
-            availableSize: CGSize(width: 874, height: 402),
-            isPhone: true
-        ) == 9)
+    }
+
+    @Test(arguments: [
+        CGSize(width: 320, height: 568),
+        CGSize(width: 402, height: 874),
+        CGSize(width: 834, height: 1194),
+    ])
+    func timelineColumnsFollowViewportOrientation(portrait: CGSize) {
+        let landscape = CGSize(width: portrait.height, height: portrait.width)
+        #expect(TimelineGridOrder.timelineColumnCount(availableSize: portrait) == 4)
+        #expect(TimelineGridOrder.timelineColumnCount(availableSize: landscape) == 5)
     }
 
     @Test func deterministicTimelineLayoutDerivesExactRowsFromWidthAndAssetCount() {

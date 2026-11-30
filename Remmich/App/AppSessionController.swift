@@ -1092,7 +1092,7 @@ final class AppSessionController {
         if showOpeningWindow {
             let startsInTimeline = selected == .photos || startsInVideos
             let opening = startsInTimeline ? await libraryIndex.prepareOpeningTimeline(
-                session: session, limit: TimelineGridOrder.openingWindowLimit(usesLargerTiles: true),
+                session: session, limit: TimelineGridOrder.openingWindowLimit(),
                 mediaScope: startsInVideos ? .videos : .photos
             ) : nil
             guard preparationIsCurrent(generation) else { return }
@@ -1138,7 +1138,7 @@ final class AppSessionController {
         let generation = preparationGeneration
         let task = Task(priority: .utility) {
             let opening = await libraryIndex.prepareOpeningTimeline(
-                session: session, limit: TimelineGridOrder.openingWindowLimit(usesLargerTiles: true), mediaScope: .videos
+                session: session, limit: TimelineGridOrder.openingWindowLimit(), mediaScope: .videos
             )
             guard let opening, preparationIsCurrent(generation), isAppInForeground, videos.loadState == .idle else { return }
             videos.bootstrap(opening, openingWindow: true)

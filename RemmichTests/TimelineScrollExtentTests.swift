@@ -91,7 +91,7 @@ struct TimelineScrollExtentTests {
         }
         let store = PhotosTimelineStore(reader: PreviewTimelineReader(mode: .empty))
         let roots = [AnyView(ScrollView {
-            TimelineAssetGrid(assets: assets, media: media, availableWidth: 402, visibilityChanged: { id, request in
+            TimelineAssetGrid(assets: assets, media: media, viewportSize: CGSize(width: 402, height: 874), visibilityChanged: { id, request in
                 if request != nil {
                     appeared.insert(id)
                 }

@@ -36,9 +36,7 @@ struct TimelineOpeningSkeleton: View {
             let isPhone = UIDevice.current.userInterfaceIdiom == .phone
             let natural = layout == .naturalAspect
             let spacing: CGFloat = natural ? 8 : 2
-            let columns = TimelineGridOrder.timelineColumnCount(
-                availableSize: size, isPhone: isPhone, usesLargerTiles: true, spacing: spacing
-            )
+            let columns = TimelineGridOrder.timelineColumnCount(availableSize: size)
             let inset = TimelineGridMetrics.horizontalInset(
                 naturalAspectProgress: natural ? 1 : 0, isPhone: isPhone, squareInset: 2, isDarkMode: colorScheme == .dark
             )

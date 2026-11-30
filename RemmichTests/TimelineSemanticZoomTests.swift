@@ -556,21 +556,23 @@ struct TimelineSemanticZoomTests {
         #expect(frames[1].id == "5")
     }
 
-    @Test(arguments: [false, true])
-    func growingWindowPreservesCellColumnsAndRelativeFrames(usesLargerTiles: Bool) throws {
+    @Test(arguments: [false, true], [false, true])
+    func growingWindowPreservesCellColumnsAndRelativeFrames(isPhone: Bool, isLandscape: Bool) throws {
         let assets = (0 ..< 900).map { asset(String(format: "%04d", $0), "2027-01-01T12:00:00Z") }
-        let catalog = TimelineSemanticCatalog(assets: assets, usesLargerTiles: usesLargerTiles)
+        let catalog = TimelineSemanticCatalog(assets: assets)
+        let portrait = isPhone ? CGSize(width: 402, height: 874) : CGSize(width: 834, height: 1194)
+        let size = isLandscape ? CGSize(width: portrait.height, height: portrait.width) : portrait
         for scale in [TimelineSemanticScale.square, .natural] {
             let initial = TimelineSemanticProjection.build(catalog: catalog, scale: scale, focusAssetIndex: 450,
-                                                           size: CGSize(width: 402, height: 874), isPhone: true, dark: true,
+                                                           size: size, isPhone: isPhone, dark: true,
                                                            requestedRange: 333 ..< 567)
             let expanded = TimelineSemanticProjection.build(catalog: catalog, scale: scale, focusAssetIndex: 450,
-                                                            size: CGSize(width: 402, height: 874), isPhone: true, dark: true,
+                                                            size: size, isPhone: isPhone, dark: true,
                                                             requestedRange: 155 ..< 740)
             let original = initial.items.filter { !$0.isHeader }
             let reference = try #require(original.first)
             let columns = Set(original.filter { $0.frame.minY == reference.frame.minY }.map(\.frame.minX))
-            #expect(columns.count == (usesLargerTiles ? 3 : 5))
+            #expect(columns.count == (isLandscape ? 5 : 4))
             let frames = Dictionary(uniqueKeysWithValues: expanded.items.filter { !$0.isHeader }.map { ($0.id, $0.frame) })
             let delta = try #require(frames[reference.id]).minY - reference.frame.minY
             for item in original {

@@ -809,7 +809,7 @@ struct PhotosRangeAssetsView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        rangeGrid(availableWidth: geometry.size.width)
+                        rangeGrid(viewportSize: geometry.size)
                         Color.clear
                             .frame(height: bottomContentInset)
                             .id(PhotosRangeScrollAnchor.bottom)
@@ -856,13 +856,13 @@ struct PhotosRangeAssetsView: View {
     }
 
     @ViewBuilder
-    private func rangeGrid(availableWidth: CGFloat) -> some View {
+    private func rangeGrid(viewportSize: CGSize) -> some View {
         if route.groupsAssetsByDay {
             ForEach(Array(dayGroups.reversed())) { group in
                 TimelineDayAssetSection(
                     group: group,
                     media: media,
-                    availableWidth: availableWidth,
+                    viewportSize: viewportSize,
                     assetLayout: assetLayout,
                     accessibilityIdentifierPrefix: "timeline-range-day-section",
                     visibilityChanged: visibilityChanged,
@@ -875,7 +875,7 @@ struct PhotosRangeAssetsView: View {
             TimelineAssetGrid(
                 assets: assets,
                 media: media,
-                availableWidth: availableWidth,
+                viewportSize: viewportSize,
                 assetLayout: assetLayout,
                 visibilityChanged: visibilityChanged,
                 viewportChanged: updateViewport,

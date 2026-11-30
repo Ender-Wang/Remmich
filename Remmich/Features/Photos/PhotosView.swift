@@ -744,9 +744,8 @@ struct PhotosView: View {
                     guard !Task.isCancelled, revision == store.semanticContentRevision else { return }
                 }
                 let assets = store.semanticAssetsSnapshot()
-                let usesLargerTiles = isMainTimeline
                 let build = Task.detached(priority: .userInitiated) {
-                    TimelineSemanticCatalog(assets: assets, usesLargerTiles: usesLargerTiles)
+                    TimelineSemanticCatalog(assets: assets)
                 }
                 let catalog = await withTaskCancellationHandler {
                     await build.value
@@ -798,9 +797,8 @@ struct PhotosView: View {
                     let revision = store.semanticContentRevision
                     let openingWindow = store.isOpeningWindow
                     let assets = store.semanticAssetsSnapshot()
-                    let usesLargerTiles = isMainTimeline
                     let build = Task.detached(priority: .userInitiated) {
-                        TimelineSemanticCatalog(assets: assets, usesLargerTiles: usesLargerTiles)
+                        TimelineSemanticCatalog(assets: assets)
                     }
                     let catalog = await withTaskCancellationHandler { await build.value } onCancel: { build.cancel() }
                     guard !Task.isCancelled else { return }
@@ -984,11 +982,11 @@ struct PhotosView: View {
     }
 
     private func presentPreloadedVideoWindow(revision: UInt64) async {
-        let limit = TimelineGridOrder.openingWindowLimit(usesLargerTiles: true)
+        let limit = TimelineGridOrder.openingWindowLimit()
         let newest = store.newestSemanticAssets(limit: limit + 1)
         guard newest.count > limit else { return }
         let assets = Array(newest.prefix(limit))
-        let build = Task.detached(priority: .userInitiated) { TimelineSemanticCatalog(assets: assets, usesLargerTiles: true) }
+        let build = Task.detached(priority: .userInitiated) { TimelineSemanticCatalog(assets: assets) }
         let window = await withTaskCancellationHandler { await build.value } onCancel: { build.cancel() }
         guard !Task.isCancelled, revision == store.semanticContentRevision else { return }
         let events = store.openingDisplayEvents()

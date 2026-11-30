@@ -31,7 +31,6 @@ final nonisolated class TimelineSemanticCatalog: Sendable {
     let standardMosaicBlocks: [TimelineSemanticScale: [TimelineRangeMosaicBlockPlan]]
     let landscapeMosaicBlocks: [TimelineSemanticScale: [TimelineRangeMosaicBlockPlan]]
     let preservesSearchRanking: Bool
-    let usesLargerTiles: Bool
 
     init(searchResults: [TimelineAssetSummary]) {
         var seen = Set<String>()
@@ -41,12 +40,10 @@ final nonisolated class TimelineSemanticCatalog: Sendable {
         standardMosaicBlocks = [:]
         landscapeMosaicBlocks = [:]
         preservesSearchRanking = true
-        usesLargerTiles = false
     }
 
-    init(assets source: [TimelineAssetSummary], usesLargerTiles: Bool = false) {
+    init(assets source: [TimelineAssetSummary]) {
         preservesSearchRanking = false
-        self.usesLargerTiles = usesLargerTiles
         var seen = Set<String>()
         assets = source.filter { seen.insert($0.id).inserted }.sorted {
             $0.isOrdered(before: $1)
@@ -212,10 +209,7 @@ nonisolated struct TimelineSemanticProjection: Sendable {
             let alignedUpper = (range.upperBound + columns - 1) / columns * columns
             range = alignedLower ..< min(count, alignedUpper)
         } else if scale.isAssets {
-            let spacing: CGFloat = scale == .natural ? 8 : 2
-            let columns = TimelineGridOrder.timelineColumnCount(
-                availableSize: size, isPhone: isPhone, usesLargerTiles: catalog.usesLargerTiles, spacing: spacing
-            )
+            let columns = TimelineGridOrder.timelineColumnCount(availableSize: size)
             let firstDay = catalog.groups[.day]![catalog.index(containing: range.lowerBound, scale: .day)!]
             let lastDay = catalog.groups[.day]![catalog.index(containing: range.upperBound - 1, scale: .day)!]
             let lowerRows = (firstDay.assets.upperBound - range.lowerBound + columns - 1) / columns
@@ -263,9 +257,7 @@ nonisolated struct TimelineSemanticProjection: Sendable {
         var y: CGFloat = 0
         let assetSpacing: CGFloat = scale == .natural ? 8 : 2
         if scale.isAssets {
-            let columns = TimelineGridOrder.timelineColumnCount(
-                availableSize: size, isPhone: isPhone, usesLargerTiles: catalog.usesLargerTiles, spacing: assetSpacing
-            )
+            let columns = TimelineGridOrder.timelineColumnCount(availableSize: size)
             let baseSide = (size.width - CGFloat(columns - 1) * assetSpacing) / CGFloat(columns)
             let progress: CGFloat = scale == .natural ? 1 : 0
             let inset = TimelineGridMetrics.horizontalInset(

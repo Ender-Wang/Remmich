@@ -95,7 +95,7 @@ struct AssetSectionHeader: View {
 struct TimelineDayAssetSection: View {
     let group: TimelineDayGroup
     let media: MediaLibraryController
-    let availableWidth: CGFloat
+    let viewportSize: CGSize
     var assetLayout: PhotosAssetLayout = .square
     var accessibilityIdentifierPrefix = "timeline-day"
     var visibilityChanged: (String, MediaRequestDescriptor?) -> Void = { _, _ in }
@@ -112,7 +112,7 @@ struct TimelineDayAssetSection: View {
             TimelineAssetGrid(
                 assets: group.assets,
                 media: media,
-                availableWidth: availableWidth,
+                viewportSize: viewportSize,
                 assetLayout: assetLayout,
                 visibilityChanged: visibilityChanged,
                 viewportChanged: viewportChanged,
@@ -144,23 +144,15 @@ struct TimelineAssetGrid: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let assets: [TimelineAssetSummary]
     let media: MediaLibraryController
-    let availableWidth: CGFloat
+    let viewportSize: CGSize
     var assetLayout: PhotosAssetLayout = .square
     var visibilityChanged: (String, MediaRequestDescriptor?) -> Void = { _, _ in }
     var viewportChanged: (TimelineAssetSummary, Bool) -> Void = { _, _ in }
     var transitionNamespace: Namespace.ID?
     var assetSelected: (TimelineAssetSummary) -> Void = { _ in }
 
-    private var minimumColumnWidth: CGFloat {
-        horizontalSizeClass == .regular ? 120 : 88
-    }
-
     private var columnCount: Int {
-        TimelineGridOrder.columnCount(
-            availableWidth: availableWidth,
-            minimumColumnWidth: minimumColumnWidth,
-            spacing: itemSpacing
-        )
+        TimelineGridOrder.timelineColumnCount(availableSize: viewportSize)
     }
 
     private var columns: [GridItem] {
@@ -191,7 +183,7 @@ struct TimelineAssetGrid: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if availableWidth > 0 {
+            if viewportSize.width > 0 {
                 LazyVGrid(columns: columns, spacing: itemSpacing) {
                     ForEach(displaySlots) { slot in
                         if let asset = slot.asset {
@@ -213,7 +205,7 @@ struct TimelineAssetGrid: View {
                     }
                 }
                 .frame(height: TimelineGridOrder.contentHeight(
-                    itemCount: assets.count, columns: columnCount, width: availableWidth, spacing: itemSpacing
+                    itemCount: assets.count, columns: columnCount, width: viewportSize.width, spacing: itemSpacing
                 ), alignment: .top)
             } else {
                 Color.clear.frame(height: 1)
@@ -233,16 +225,14 @@ private struct TimelineGridDisplaySlot: Identifiable {
 nonisolated enum TimelineGridOrder {
     static let openingScreenCount = 2
 
-    @MainActor static func openingWindowLimit(usesLargerTiles: Bool = false) -> Int {
+    @MainActor static func openingWindowLimit() -> Int {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let scene = scenes.first(where: { $0.activationState == .foregroundActive })
             ?? scenes.first(where: { $0.activationState == .foregroundInactive })
         else { return 120 }
         let size = scene.keyWindow?.bounds.size ?? scene.effectiveGeometry.coordinateSpace.bounds.size
         guard size.width > 0, size.height > 0 else { return 120 }
-        let columns = timelineColumnCount(
-            availableSize: size, isPhone: scene.traitCollection.userInterfaceIdiom == .phone, usesLargerTiles: usesLargerTiles
-        )
+        let columns = timelineColumnCount(availableSize: size)
         let rows = Int(ceil(size.height * CGFloat(columns) / size.width))
         return min(240, max(24, openingScreenCount * rows * columns))
     }
@@ -254,28 +244,8 @@ nonisolated enum TimelineGridOrder {
         return CGFloat(rows) * side + CGFloat(max(0, rows - 1)) * spacing
     }
 
-    static func timelineColumnCount(
-        availableSize: CGSize,
-        isPhone: Bool,
-        usesLargerTiles: Bool = false,
-        spacing: CGFloat = 2
-    ) -> Int {
-        if usesLargerTiles {
-            if isPhone, availableSize.width < availableSize.height {
-                return 3
-            }
-            let cards = LibraryCardRows.collection(availableWidth: availableSize.width - 32, isPad: !isPhone)
-            // The timeline uses the full viewport. Match the card scale with the nearest whole column count.
-            return max(1, Int((availableSize.width / cards.itemWidth).rounded()))
-        }
-        if availableSize.width < availableSize.height {
-            return 5
-        }
-        return columnCount(
-            availableWidth: availableSize.width,
-            minimumColumnWidth: isPhone ? 88 : 120,
-            spacing: spacing
-        )
+    static func timelineColumnCount(availableSize: CGSize) -> Int {
+        availableSize.width <= availableSize.height ? 4 : 5
     }
 
     static func columnCount(
