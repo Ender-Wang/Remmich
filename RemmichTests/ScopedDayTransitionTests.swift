@@ -62,6 +62,9 @@ struct ScopedDayTransitionTests {
         let initial = try #require(runtime.target(assetID: "day-0", scope: .range(scope)))
         if assetCount == 80 {
             #expect(runtime.target(assetID: "day-79", scope: .range(scope)) == nil)
+            let newestRow = assets.compactMap { runtime.target(assetID: $0.id, scope: .range(scope)) }
+                .filter { abs($0.imageFrame.midY - initial.imageFrame.midY) < 1 }
+            #expect(newestRow.count == (landscape ? 5 : 4))
         }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true

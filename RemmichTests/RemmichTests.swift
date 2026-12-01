@@ -84,12 +84,11 @@ struct RemmichTests {
         browsing.saveTab(destination, groupedMediaOwner: .photos)
         defer { browsing.detach(deleteLocalData: true) }
         let store = SQLiteLibraryIndexStore(databaseURL: root.appending(path: "index.sqlite3"))
+        let videoIDs = scenario == "videos" ? (0 ..< 250).map { "video-\($0)" } : ["video"]
         if scenario != "uncached-videos" {
             let generation = try await store.beginGeneration(scope: scope)
-            let assets = [
-                LibraryIndexStoreTests.asset(id: "video", kind: .video, ownerID: account.userID),
-                LibraryIndexStoreTests.asset(id: "photo", ownerID: account.userID),
-            ]
+            let assets = videoIDs.map { LibraryIndexStoreTests.asset(id: $0, kind: .video, ownerID: account.userID) }
+                + [LibraryIndexStoreTests.asset(id: "photo", ownerID: account.userID)]
             try await store.upsert(assets: assets, generation: generation, scope: scope)
             _ = try await store.acceptGeneration(generation, watermark: nil, historicalCursor: nil,
                                                  expectedAssetCount: assets.count, scope: scope)
@@ -114,9 +113,26 @@ struct RemmichTests {
         #expect(controller.photos.semanticAssetsSnapshot().isEmpty)
         if destination == .videos, scenario != "uncached-videos" {
             #expect(controller.videos.isOpeningWindow)
-            #expect(controller.videos.semanticAssetsSnapshot().map(\.id) == ["video"])
+            let opening = controller.videos.semanticAssetsSnapshot()
             if scenario == "videos" {
+                #expect(opening.count < videoIDs.count)
+                #expect(opening.allSatisfy { $0.mediaKind == .video })
+                let activeScenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                let scene = activeScenes.first { $0.activationState == .foregroundActive }
+                    ?? activeScenes.first { $0.activationState == .foregroundInactive }
+                let sceneSize = scene?.keyWindow?.bounds.size ?? scene?.effectiveGeometry.coordinateSpace.bounds.size
+                let viewport = sceneSize.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
+                    ?? CGSize(width: 402, height: 874)
+                let layout = TimelineSemanticProjection.complete(
+                    catalog: TimelineSemanticCatalog(assets: opening), scale: .square, size: viewport,
+                    isPhone: scene?.traitCollection.userInterfaceIdiom != .pad, dark: true
+                )
+                let tiles = layout.items.filter { !$0.isHeader }
+                let coveredHeight = (tiles.last?.frame.maxY ?? 0) - (tiles.first?.frame.minY ?? 0)
+                #expect(coveredHeight >= viewport.height)
                 controller.media.noteVisibleStartupThumbnail()
+            } else {
+                #expect(opening.map(\.id) == videoIDs)
             }
         } else {
             #expect(controller.videos.semanticAssetsSnapshot().isEmpty)
@@ -131,8 +147,8 @@ struct RemmichTests {
         #expect(!controller.media.isWaitingForStartupPage)
         #expect(!controller.videos.isOpeningWindow)
         if scenario != "uncached-videos" {
-            #expect(controller.videos.semanticAssetsSnapshot().map(\.id) == ["video"])
-            #expect(Set(controller.photos.semanticAssetsSnapshot().map(\.id)) == ["photo", "video"])
+            #expect(Set(controller.videos.semanticAssetsSnapshot().map(\.id)) == Set(videoIDs))
+            #expect(Set(controller.photos.semanticAssetsSnapshot().map(\.id)) == Set(videoIDs + ["photo"]))
         }
         await controller.signOut()
     }

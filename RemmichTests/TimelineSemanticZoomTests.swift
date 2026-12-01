@@ -583,6 +583,69 @@ struct TimelineSemanticZoomTests {
         }
     }
 
+    @Test(arguments: [TimelineSemanticScale.square, .natural], [
+        CGSize(width: 402, height: 874),
+        CGSize(width: 834, height: 1194),
+    ])
+    @MainActor func liveTimelineRotationChangesColumnsAndRetainsTheFocusedAsset(scale: TimelineSemanticScale, portrait: CGSize) throws {
+        let catalog = TimelineSemanticCatalog(assets: (0 ..< 140).map { asset("\($0)", "2027-01-01T12:00:00Z") })
+        let controller = TimelineSemanticCollectionController()
+        defer { controller.stop() }
+        var focusedAssetID: String?
+        controller.update(TimelineSemanticCollectionView(
+            catalog: catalog, revision: 1, scale: scale, media: MediaLibraryController(), namespace: nil,
+            bottomClearance: 84, runtime: TimelineSemanticRuntime(), latestRequest: 0, isActive: true,
+            hiddenThumbnailID: nil, hiddenLivePhotoID: nil,
+            selectAsset: { _, _ in }, selectGroup: { _, _ in }, scaleChanged: { _ in },
+            scrolled: { _, _, _ in }, visibleAssetsChanged: { _, _, _ in }, refresh: {},
+            focusChanged: { focusedAssetID = $0.id }
+        ))
+
+        func resize(to size: CGSize) {
+            controller.view.frame = CGRect(origin: .zero, size: size)
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+        }
+
+        resize(to: portrait)
+        let collection = try #require(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        let dataSource = try #require(collection.dataSource as? UICollectionViewDiffableDataSource<Int, String>)
+
+        func frame(for id: String) throws -> CGRect {
+            let path = try #require(dataSource.indexPath(for: id))
+            return try #require(collection.layoutAttributesForItem(at: path)).frame
+        }
+
+        func visibleColumnCount() -> Int {
+            let frames = collection.indexPathsForVisibleItems.compactMap { path -> CGRect? in
+                guard let id = dataSource.itemIdentifier(for: path), !id.hasPrefix("header:") else { return nil }
+                return collection.layoutAttributesForItem(at: path)?.frame
+            }
+            return Dictionary(grouping: frames, by: \.minY).values.map(\.count).max() ?? 0
+        }
+
+        collection.contentOffset.y = (collection.contentSize.height - collection.bounds.height) / 2
+        collection.layoutIfNeeded()
+        controller.scrollViewDidEndDecelerating(collection)
+        let initialAssetID = try #require(focusedAssetID)
+        #expect(visibleColumnCount() == 4)
+
+        let landscape = CGSize(width: portrait.height, height: portrait.width)
+        for (size, columns) in [(landscape, 5), (portrait, 4)] {
+            let anchor = try #require(focusedAssetID)
+            let before = try frame(for: anchor)
+            let viewportFraction = (before.midY - collection.bounds.minY) / collection.bounds.height
+            resize(to: size)
+            let after = try frame(for: anchor)
+            #expect(collection.bounds.size == size)
+            #expect(collection.bounds.contains(CGPoint(x: after.midX, y: after.midY)))
+            #expect(abs(after.midY - collection.bounds.minY - viewportFraction * size.height) < 1)
+            #expect(visibleColumnCount() == columns)
+        }
+        let restored = try frame(for: initialAssetID)
+        #expect(collection.bounds.contains(CGPoint(x: restored.midX, y: restored.midY)))
+    }
+
     @Test(arguments: [TimelineSemanticScale.day, .week, .month, .year], [false, true])
     @MainActor func rootReturnUsesVisitedAssetOrPreGroupingViewport(groupedScale: TimelineSemanticScale, visited: Bool) throws {
         let catalog = TimelineSemanticCatalog(assets: (0 ..< 300).map {

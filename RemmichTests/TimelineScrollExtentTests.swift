@@ -45,6 +45,36 @@ struct TimelineScrollExtentTests {
         #expect(abs(TimelineRangeMosaicPlanner.contentHeight(landscape, width: 370) - (370 + 370 / 4 + 8)) < 0.001)
     }
 
+    @Test(arguments: [PhotosAssetLayout.square, .naturalAspect], [
+        CGSize(width: 402, height: 874),
+        CGSize(width: 874, height: 402),
+        CGSize(width: 834, height: 1194),
+        CGSize(width: 1194, height: 834),
+    ])
+    @MainActor func startupSkeletonMatchesFirstLoadedRow(layout: PhotosAssetLayout, viewport: CGSize) throws {
+        let catalog = makeCatalog(count: 40, separateDays: false)
+        let scale: TimelineSemanticScale = layout == .square ? .square : .natural
+        let grid = TimelineSemanticProjection.complete(
+            catalog: catalog, scale: scale, size: viewport,
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone, dark: false
+        )
+        let tiles = grid.items.filter { !$0.isHeader }
+        let firstTile = try #require(tiles.first)
+        let firstRow = tiles.filter { $0.frame.minY == firstTile.frame.minY }
+        let expectedColumns = viewport.width > viewport.height ? 5 : 4
+
+        let renderer = ImageRenderer(content: TimelineOpeningSkeleton(layout: layout)
+            .frame(width: viewport.width, height: viewport.height)
+            .environment(\.colorScheme, .light))
+        renderer.proposedSize = ProposedViewSize(viewport)
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let skeletonColumns = try maximumFilledSpans(in: image)
+
+        #expect(firstRow.count == expectedColumns)
+        #expect(skeletonColumns == firstRow.count)
+    }
+
     @Test @MainActor func nativeScrollExtentSurvivesDistantIndicatorJumps() async throws {
         let catalog = makeCatalog(count: 3200, separateDays: true)
         for scale in [TimelineSemanticScale.square, .natural, .day] {
@@ -193,6 +223,35 @@ struct TimelineScrollExtentTests {
             collection.contentOffset.y = bottomOffset
         }
         #expect(controller.dismissalTarget(assetID: assets[count - 1].id, aspectRatio: 1) != nil)
+    }
+
+    /// Each horizontal span belongs to one tile. The narrower date headers
+    /// contribute a single span, so use the widest row by span count.
+    private func maximumFilledSpans(in image: CGImage) throws -> Int {
+        let rowBytes = image.width * 4
+        var pixels = [UInt8](repeating: 0, count: rowBytes * image.height)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try #require(CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: rowBytes,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        var maximum = 0
+        for y in stride(from: 0, to: image.height, by: 8) {
+            var runs = 0
+            var wasFilled = false
+            for x in 0 ..< image.width {
+                let filled = pixels[y * rowBytes + x * 4 + 3] > 8
+                if filled, !wasFilled {
+                    runs += 1
+                }
+                wasFilled = filled
+            }
+            maximum = max(maximum, runs)
+        }
+        return maximum
     }
 
     @MainActor private func findScrollView(in view: UIView) -> UIScrollView? {
