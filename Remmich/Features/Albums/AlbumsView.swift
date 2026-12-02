@@ -1394,32 +1394,8 @@ private struct AlbumDetailView: View {
                    compactChromeChanged: { _ in }, tabSelectionState: tabSelectionState,
                    tabDestination: .albums, viewerPresentations: viewerPresentations)
             .sheet(isPresented: $showsDetails) {
-                NavigationStack {
-                    Form {
-                        Section {
-                            Text(detail.countLabel)
-                            if let owner = detail.ownerName, !owner.isEmpty {
-                                LabeledContent("Owner", value: owner)
-                            }
-                            if detail.isShared {
-                                Label("Shared Album", systemImage: "person.2")
-                            }
-                            if !detail.description.isEmpty {
-                                Text(detail.description)
-                            }
-                            LabeledContent("Updated", value: detail.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                        }
-                        if let metadataError {
-                            Section {
-                                Text(metadataError).foregroundStyle(.secondary)
-                                Button("Retry Album Details") { metadataReload &+= 1 }
-                            }
-                        }
-                    }
-                    .navigationTitle(detail.title)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showsDetails = false } } }
-                }
-                .presentationDetents([.medium, .large])
+                AlbumInfoSheet(detail: detail, metadataError: metadataError, dismiss: { showsDetails = false },
+                               retry: { metadataReload &+= 1 })
             }
             .task(id: "\(activeEndpoint?.absoluteString ?? "")|\(metadataReload)") {
                 await store.load()
@@ -1440,5 +1416,95 @@ private struct AlbumDetailView: View {
             .onChange(of: activeEndpoint) { _, endpoint in
                 store.routeDidChange(isReachable: endpoint != nil)
             }
+    }
+}
+
+private struct AlbumInfoSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var estimatedHeight: CGFloat = 210
+    @State private var headerHeight: CGFloat?
+    @State private var contentHeight: CGFloat?
+    let detail: AlbumSummary
+    let metadataError: String?
+    let dismiss: () -> Void
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                doneButton
+                    .hidden()
+                    .accessibilityHidden(true)
+                Text(detail.title)
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
+                doneButton
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+
+            ScrollView {
+                albumInfoContent
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(SheetOutsideTap(dismiss: dismiss, fittedHeight: detentHeight, animatesHeight: !reduceMotion))
+        .presentationContentInteraction(.scrolls)
+        .presentationCompactAdaptation(.none)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var doneButton: some View {
+        Button("Done", action: dismiss)
+            .fontWeight(.semibold)
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var detentHeight: CGFloat {
+        // The sheet adds the bottom safe area outside the measured content.
+        guard let headerHeight, headerHeight > 0, let contentHeight, contentHeight > 0 else { return estimatedHeight }
+        return ceil(headerHeight + contentHeight)
+    }
+
+    private var albumInfoContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(detail.countLabel)
+                if let owner = detail.ownerName, !owner.isEmpty {
+                    Divider()
+                    LabeledContent("Owner", value: owner)
+                }
+                if detail.isShared {
+                    Divider()
+                    Label("Shared Album", systemImage: "person.2")
+                }
+                if !detail.description.isEmpty {
+                    Divider()
+                    Text(detail.description)
+                }
+                Divider()
+                LabeledContent("Updated", value: detail.updatedAt.formatted(date: .abbreviated, time: .shortened))
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.fill.quaternary, in: .rect(cornerRadius: DesignMetrics.defaultCornerRadius))
+
+            if let metadataError {
+                Text(metadataError)
+                    .foregroundStyle(.secondary)
+                Button("Retry Album Details", action: retry)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
