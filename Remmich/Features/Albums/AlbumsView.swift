@@ -2,6 +2,25 @@ import Observation
 import SwiftUI
 import UIKit
 
+/// Keep the overview's glass on UIKit during the album zoom. SwiftUI's async
+/// material resolver trapped when the overview returned after a sheet dismissal.
+private struct AlbumHeaderGlass: UIViewRepresentable {
+    var isVisible = true
+
+    func makeUIView(context _: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: isVisible ? UIGlassEffect(style: .regular) : nil)
+        view.cornerConfiguration = .capsule()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        guard (view.effect != nil) != isVisible else { return }
+        let effect = isVisible ? UIGlassEffect(style: .regular) : nil
+        context.animate { view.effect = effect }
+    }
+}
+
 nonisolated struct AlbumScrollGeometry: Equatable {
     let offset: CGFloat
     let topInset: CGFloat
@@ -512,10 +531,10 @@ struct AlbumsView: View {
                 NativeSegmentedControl(selection: Binding(get: { scope }, set: selectAlbumScope),
                                        accessibilityIdentifier: "albums-scope")
                     .frame(width: isPhone ? nil : scopeWidth, height: headerMetrics.rowHeight)
-                    .glassEffect(.regular, in: .capsule)
+                    .opacity(isSearchExpanded ? 0 : 1)
+                    .background { AlbumHeaderGlass(isVisible: !isSearchExpanded) }
                     .fixedSize(horizontal: isPhone, vertical: false)
                     .frame(maxWidth: .infinity)
-                    .opacity(isSearchExpanded ? 0 : 1)
                     .animation(scopeVisibilityAnimation, value: isSearchExpanded)
                     .allowsHitTesting(!isSearchExpanded && !scopeSlide.isActive)
                     .accessibilityHidden(isSearchExpanded)
@@ -588,7 +607,7 @@ struct AlbumsView: View {
         }
         .frame(width: width, height: isSearchExpanded ? headerMetrics.rowHeight : headerControlSize, alignment: .leading)
         .clipped()
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .background { AlbumHeaderGlass() }
     }
 
     private func albumOptions(metrics: AlbumReflowMetrics) -> some View {
@@ -607,7 +626,7 @@ struct AlbumsView: View {
             Image(systemName: "arrow.up.arrow.down").frame(width: headerControlSize, height: headerControlSize)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .background { AlbumHeaderGlass() }
         .accessibilityLabel("Album Options")
     }
 
