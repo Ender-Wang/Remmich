@@ -83,6 +83,10 @@ nonisolated enum PhotosPinchDirection: Equatable {
 nonisolated struct PhotosPinchGesture: Equatable {
     let direction: PhotosPinchDirection
 
+    init(direction: PhotosPinchDirection) {
+        self.direction = direction
+    }
+
     init?(magnification: CGFloat) {
         guard let direction = PhotosPinchDirection(magnification: magnification) else { return nil }
         self.direction = direction
@@ -737,15 +741,18 @@ struct PhotosRangeAssetsView: View {
     var sourceMoved: () -> Void = {}
     var assetSelected: (TimelineAssetSummary, [TimelineAssetSummary]) -> Void = { _, _ in }
 
-    @State private var pinchInteraction = PhotosRangePinchInteraction()
+    @Environment(\.scopedAssetTransitionContext) private var scopedContext
+    @Environment(\.timelineAssetPreviewAction) private var preview
+    @Environment(\.timelineHiddenSourceAssetID) private var hiddenID
+    @Environment(\.timelineHiddenSourceAssetIDs) private var hiddenIDs
+    @Environment(\.timelineHiddenBadgeAssetIDs) private var hiddenBadgeIDs
+    @State private var runtime = TimelineSemanticRuntime()
+    @State private var catalog: TimelineSemanticCatalog?
     @State private var assets: [TimelineAssetSummary] = []
     @State private var isLoading = true
     @State private var loadFailed = false
     @State private var loadedBucketCount = 0
     @State private var loadRequest = 0
-    @State private var visibleAssets: [String: Date] = [:]
-    @State private var layoutAnchorID: String?
-    @State private var layoutRestoreTask: Task<Void, Never>?
     var focusChanged: (String) -> Void = { _ in }
 
     var body: some View {
@@ -770,10 +777,6 @@ struct PhotosRangeAssetsView: View {
         .task(id: LoadKey(route: route, request: loadRequest)) {
             await loadAssets()
         }
-        .onDisappear {
-            layoutRestoreTask?.cancel()
-            layoutRestoreTask = nil
-        }
     }
 
     private var bucketIDs: [TimelineBucketID] {
@@ -785,10 +788,6 @@ struct PhotosRangeAssetsView: View {
         return store.bucketSummaries
             .filter { ids.contains($0.id) }
             .reduce(0) { $0 + $1.assetCount }
-    }
-
-    private var dayGroups: [TimelineDayGroup] {
-        PhotosRangeAssetCatalog.dayGroups(from: assets)
     }
 
     private var assetGrid: some View {
@@ -806,115 +805,35 @@ struct PhotosRangeAssetsView: View {
                 spacing: 0, hasBottomNavigation: hasBottomNavigation
             )
             let bottomContentInset = max(libraryTimelineClearance?.bottom ?? 0, barHeight) + edgeInset
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        rangeGrid(viewportSize: geometry.size)
-                        Color.clear
-                            .frame(height: bottomContentInset)
-                            .id(PhotosRangeScrollAnchor.bottom)
-                            .accessibilityHidden(true)
-                    }
-                    .scrollTargetLayout()
-                    .padding(.top, libraryTimelineClearance?.top ?? 0)
-                }
-                .defaultScrollAnchor(.bottom)
-                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { old, new in
-                    if old != new {
-                        sourceMoved()
-                    }
-                }
-                .scrollEdgeEffectHidden(for: .bottom)
-                .photosRangePinchGesture(
-                    interaction: pinchInteraction,
-                    onPinch: handlePinch
+            if let catalog {
+                TimelineSemanticCollectionView(
+                    catalog: catalog, revision: UInt64(loadRequest),
+                    scale: assetLayout == .square ? .square : .natural,
+                    media: media, namespace: transitionNamespace,
+                    bottomClearance: max(0, bottomContentInset - TimelineSemanticProjection.bottomPadding),
+                    topClearance: libraryTimelineClearance?.top ?? 0,
+                    runtime: runtime, latestRequest: 0, isActive: true, includesDateCardsInPinch: false,
+                    hiddenThumbnailID: hiddenID, hiddenLivePhotoID: nil,
+                    additionalHiddenThumbnailIDs: hiddenIDs, additionalHiddenBadgeIDs: hiddenBadgeIDs,
+                    selectAsset: { asset, _ in assetSelected(asset, assets) },
+                    previewAsset: preview.map { action in
+                        TimelineAssetPreviewAction { [assets] asset, image, _ in action.open(asset, image, assets) }
+                    },
+                    selectGroup: { _, _ in },
+                    scaleChanged: { scale in
+                        onPinch?(PhotosPinchGesture(direction: scale == .square ? .finer : .coarser))
+                    },
+                    scrolled: { delta, _, _ in
+                        if delta != 0 { sourceMoved() }
+                    },
+                    visibleAssetsChanged: { _, _, _ in }, refresh: {},
+                    focusChanged: { focusChanged($0.id) },
+                    scopedContext: scopedContext, scopedVisibility: visibilityChanged, scopedViewport: viewportChanged
                 )
-                .accessibilityAction(named: layoutAccessibilityActionName) {
-                    let magnification = assetLayout == .square ? 0.6 : 1.5
-                    guard let gesture = PhotosPinchGesture(magnification: magnification) else { return }
-                    handlePinch(gesture)
-                }
-                .onChange(of: assetLayout) {
-                    guard let layoutAnchorID else { return }
-                    layoutRestoreTask?.cancel()
-                    layoutRestoreTask = Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(120))
-                        guard !Task.isCancelled else { return }
-                        var transaction = Transaction(animation: nil)
-                        transaction.disablesAnimations = true
-                        withTransaction(transaction) {
-                            proxy.scrollTo(layoutAnchorID, anchor: .center)
-                        }
-                        self.layoutAnchorID = nil
-                        layoutRestoreTask = nil
-                    }
-                }
                 .accessibilityIdentifier(route.assetGridAccessibilityID)
             }
         }
         .ignoresSafeArea(.container, edges: libraryTimelineClearance == nil ? .bottom : [])
-    }
-
-    @ViewBuilder
-    private func rangeGrid(viewportSize: CGSize) -> some View {
-        if route.groupsAssetsByDay {
-            ForEach(Array(dayGroups.reversed())) { group in
-                TimelineDayAssetSection(
-                    group: group,
-                    media: media,
-                    viewportSize: viewportSize,
-                    assetLayout: assetLayout,
-                    accessibilityIdentifierPrefix: "timeline-range-day-section",
-                    visibilityChanged: visibilityChanged,
-                    viewportChanged: updateViewport,
-                    transitionNamespace: transitionNamespace,
-                    assetSelected: { asset in assetSelected(asset, assets) }
-                )
-            }
-        } else {
-            TimelineAssetGrid(
-                assets: assets,
-                media: media,
-                viewportSize: viewportSize,
-                assetLayout: assetLayout,
-                visibilityChanged: visibilityChanged,
-                viewportChanged: updateViewport,
-                transitionNamespace: transitionNamespace,
-                assetSelected: { asset in assetSelected(asset, assets) }
-            )
-        }
-    }
-
-    private var centerVisibleAssetID: String? {
-        let ordered = visibleAssets.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value }
-        guard !ordered.isEmpty else { return nil }
-        return ordered[ordered.count / 2].key
-    }
-
-    private var layoutAccessibilityActionName: String {
-        assetLayout == .square
-            ? "Use Natural Aspect Layout"
-            : "Use Square Layout"
-    }
-
-    private func handlePinch(_ gesture: PhotosPinchGesture) {
-        guard TimelineAssetLayoutLadder.layout(after: gesture.direction, from: assetLayout) != nil else {
-            return
-        }
-        layoutAnchorID = centerVisibleAssetID
-        onPinch?(gesture)
-    }
-
-    private func updateViewport(_ asset: TimelineAssetSummary, visible: Bool) {
-        if visible {
-            visibleAssets[asset.id] = asset.timelineLocalDate
-        } else {
-            visibleAssets.removeValue(forKey: asset.id)
-        }
-        if let centerVisibleAssetID {
-            focusChanged(centerVisibleAssetID)
-        }
-        viewportChanged(asset, visible)
     }
 
     private func loadAssets() async {
@@ -923,8 +842,7 @@ struct PhotosRangeAssetsView: View {
         loadFailed = false
         loadedBucketCount = 0
         assets = []
-        visibleAssets = [:]
-        layoutAnchorID = nil
+        catalog = nil
 
         var buckets: [TimelineBucketID: [TimelineAssetSummary]] = [:]
         for bucketID in ids {
@@ -934,8 +852,15 @@ struct PhotosRangeAssetsView: View {
         }
         guard !Task.isCancelled else { return }
 
-        let loadedAssets = PhotosRangeAssetCatalog.assets(for: route, buckets: buckets)
+        let showsDayHeaders = route.groupsAssetsByDay
+        let build = Task.detached(priority: .userInitiated) { [route, buckets] in
+            let loaded = PhotosRangeAssetCatalog.assets(for: route, buckets: buckets)
+            return (loaded, TimelineSemanticCatalog(assets: loaded, showsDayHeaders: showsDayHeaders))
+        }
+        let (loadedAssets, loadedCatalog) = await withTaskCancellationHandler { await build.value } onCancel: { build.cancel() }
+        guard !Task.isCancelled else { return }
         assets = loadedAssets
+        catalog = loadedCatalog
         loadFailed = loadedAssets.isEmpty && expectedAssetCount > 0
         isLoading = false
     }

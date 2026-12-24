@@ -116,7 +116,9 @@ struct TimelineSemanticZoomTests {
 
         controller.changeScale(coarser: true)
 
-        let surface = try #require(controller.view.subviews.last)
+        let surface = try #require(controller.view.subviews.first { view in
+            view.subviews.contains { $0.accessibilityIdentifier == "semantic-zoom-media" }
+        })
         let headers = surface.subviews.filter { $0.accessibilityIdentifier?.hasPrefix("semantic-zoom-header:") == true }
         #expect(!headers.isEmpty)
         #expect(Set(headers.compactMap(\.accessibilityIdentifier)).count == headers.count)
@@ -194,7 +196,7 @@ struct TimelineSemanticZoomTests {
     }
 
     @Test(arguments: [false, true], [false, true])
-    @MainActor func dateHeadersStayAboveTheMediaFadeUntilNativeHandoff(coarser: Bool, interrupted: Bool) throws {
+    @MainActor func dateHeadersStayAboveReflowUntilSingleNativeHandoff(coarser: Bool, interrupted: Bool) throws {
         let assets = (0 ..< 25).map { asset("first-\($0)", "2027-01-01T12:00:00Z") }
             + (0 ..< 25).map { asset("second-\($0)", "2027-01-02T12:00:00Z") }
         let controller = TimelineSemanticCollectionController()
@@ -226,26 +228,30 @@ struct TimelineSemanticZoomTests {
             .filter { $0.nodeID.map(sourceIDs.contains) == true }
         #expect(!headers.isEmpty)
         #expect(surface.subviews.first === mediaSurface)
+        let path = try #require(collection.indexPathsForVisibleItems.first {
+            (collection.cellForItem(at: $0) as? TimelineSemanticCollectionCell)?.coverAssetID != nil
+        })
+        let thumbnail = try #require(collection.cellForItem(at: path) as? TimelineSemanticCollectionCell)
+        // Reapplying the layout's opacity must not expose the stationary grid.
+        thumbnail.alpha = try #require(collection.layoutAttributesForItem(at: path)).alpha
+        #expect(thumbnail.contentView.isHidden)
+        // A prefetched cell can be prepared before the surface takes over.
+        thumbnail.setPresentationVisible(true)
+        controller.collectionView(collection, willDisplay: thumbnail, forItemAt: path)
+        #expect(thumbnail.contentView.isHidden)
         pinch.testState = .cancelled
         controller.perform(NSSelectorFromString("pinched:"), with: pinch)
-        // Drive the two actual animation phases in the same main-actor turn.
-        // A target alpha is not a phase signal: it stays zero after cleanup.
         let settling = try #require(controller.animator)
-        settling.stopAnimation(false)
-        #expect(settling.state == .stopped)
-        settling.finishAnimation(at: .end)
-        let fade = try #require(controller.animator)
-        #expect(fade !== settling)
-        fade.pauseAnimation()
-
+        #expect(settling.duration == 0.35)
         #expect(surface.superview === controller.view)
         #expect(surface.alpha == 1)
-        #expect(mediaSurface.alpha == 0)
+        #expect(mediaSurface.alpha == 1)
         #expect(headers.allSatisfy { !$0.isHidden && $0.alpha == 1 })
         let nativeHeaders = collection.visibleCells.compactMap { $0 as? TimelineSemanticCollectionCell }
             .filter { cell in headers.contains { $0.nodeID == cell.nodeID } }
         #expect(!nativeHeaders.isEmpty)
         #expect(nativeHeaders.allSatisfy { $0.alpha == 1 && $0.contentView.isHidden })
+        #expect(thumbnail.contentView.isHidden)
         for header in headers {
             let native = try #require(nativeHeaders.first { $0.nodeID == header.nodeID })
             let frame = collection.convert(native.frame, to: surface)
@@ -254,12 +260,12 @@ struct TimelineSemanticZoomTests {
         if interrupted {
             controller.stop()
         } else {
-            fade.stopAnimation(false)
-            #expect(fade.state == .stopped)
-            fade.finishAnimation(at: .end)
+            settling.stopAnimation(false)
+            settling.finishAnimation(at: .end)
         }
         #expect(surface.superview == nil)
         #expect(nativeHeaders.allSatisfy { $0.alpha == 1 && !$0.contentView.isHidden })
+        #expect(!thumbnail.contentView.isHidden)
         #expect(controller.animator == nil)
     }
 
@@ -545,6 +551,214 @@ struct TimelineSemanticZoomTests {
         }
     }
 
+    @Test func naturalGalleryJustifiesMixedRowsAndCapsTheLeadingRemainder() throws {
+        let ratios: [Double] = [0.5, 2, 1.5, 1, 1, 1, 1, 0.5]
+        let assets = ratios.enumerated().map { asset("\($0.offset)", "2026-12-19T12:00:00Z", ratio: $0.element) }
+        let catalog = TimelineSemanticCatalog(assets: Array(assets.reversed()))
+        let size = CGSize(width: 424, height: 900)
+        let full = TimelineSemanticProjection.complete(catalog: catalog, scale: .natural, size: size, isPhone: true, dark: false)
+        let rows = Dictionary(grouping: full.items.filter { !$0.isHeader }, by: \.frame.minY).values.sorted {
+            $0[0].frame.minY > $1[0].frame.minY
+        }
+        #expect(rows.map(\.count) == [3, 4, 1])
+        #expect(rows.flatMap { $0.map(\.id) } == assets.map(\.id))
+        for (rowIndex, row) in rows.enumerated() {
+            let first = try #require(row.first)
+            #expect(first.frame.minX == 12)
+            for item in row {
+                #expect(item.frame.height == first.frame.height)
+                #expect(abs(item.frame.width / item.frame.height - catalog.assets[item.nodeIndex].aspectRatio) < 0.001)
+            }
+            for (left, right) in zip(row, row.dropFirst()) {
+                #expect(abs(right.frame.minX - left.frame.maxX - 8) < 0.001)
+            }
+            let last = try #require(row.last)
+            if rowIndex == rows.count - 1 {
+                #expect(last.frame.height == 94)
+                #expect(last.frame.width == 47)
+            } else {
+                #expect(abs(last.frame.maxX - 412) < 0.001)
+            }
+        }
+        let window = full.window(catalog: catalog, focusAssetIndex: 6, size: size, isPhone: true, requestedRange: 6 ..< 7)
+        #expect(window.items.filter { !$0.isHeader }.map(\.frame) == rows[0].map(\.frame))
+        #expect(window.height == full.height)
+        let ranked = TimelineSemanticCatalog(searchResults: assets)
+        let search = TimelineSemanticProjection.complete(catalog: ranked, scale: .natural, size: size, isPhone: true, dark: false)
+        #expect(search.items.map(\.id) == assets.map(\.id))
+        #expect(search.items.allSatisfy { !$0.isHeader })
+        #expect(search.items.map(\.frame.minY) == search.items.map(\.frame.minY).sorted())
+    }
+
+    @Test func sparseDayFillsThePartialRowOfABusyDayWithoutMovingFullRows() {
+        let sixth = asset("drink", "2026-12-06T12:00:00Z", ratio: 0.75)
+        let seventh = (0 ..< 37).map { asset(String(format: "%02d", $0), "2026-12-07T12:00:00Z", ratio: 0.625) }
+        let gallery = TimelineGallery(width: 424, columns: 4, spacing: 8)
+        let baseline = gallery.projection(catalog: TimelineSemanticCatalog(assets: seventh), inset: 0)
+        let catalog = TimelineSemanticCatalog(assets: [sixth] + seventh)
+        let grid = gallery.projection(catalog: catalog, inset: 0)
+        #expect(grid.items.filter(\.isHeader).map(\.assetRange) == [0 ..< 38])
+        let cells = grid.items.filter { !$0.isHeader }
+        #expect(cells.count == 38)
+        #expect(cells.dropFirst(2).map(\.frame) == baseline.items.dropFirst(2).map(\.frame))
+        let window = grid.window(catalog: catalog, focusAssetIndex: 0, size: CGSize(width: 424, height: 900),
+                                 isPhone: true, requestedRange: 0 ..< 1)
+        #expect(window.items.filter { !$0.isHeader }.map(\.id) == ["00", "drink"])
+        #expect(window.items.filter(\.isHeader).map(\.assetRange) == [0 ..< 38])
+        #expect(catalog.count(at: .day) == 2)
+    }
+
+    @Test func sparseDatesShareOneStickyHeaderWhenTheyFitAcrossMissingDays() {
+        let dates = ["2026-12-06", "2026-12-13", "2026-12-15", "2026-12-18"]
+        let assets = dates.map { asset($0, "\($0)T12:00:00Z", ratio: 1) }
+        let catalog = TimelineSemanticCatalog(assets: assets)
+        let gallery = TimelineGallery(width: 424, columns: 4, spacing: 8)
+        let grid = gallery.projection(catalog: catalog, inset: 0)
+        #expect(grid.items.filter(\.isHeader).map(\.assetRange) == [0 ..< 1, 1 ..< 4])
+        let row = grid.items.filter { !$0.isHeader && $0.nodeIndex >= 1 }
+        #expect(row.map(\.id) == Array(dates.dropFirst().reversed()))
+        #expect(Set(row.map(\.frame.minY)).count == 1)
+
+        let narrower = TimelineGallery(width: 424, columns: 2, spacing: 8)
+        let split = narrower.projection(catalog: catalog, inset: 0)
+        #expect(split.items.filter(\.isHeader).map(\.assetRange) == [0 ..< 1, 1 ..< 2, 2 ..< 4])
+    }
+
+    @Test func sparseDatesShareOnlyOneStickyHeaderAcrossConsecutiveDays() throws {
+        let dates = ["2026-12-19", "2026-12-20", "2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"]
+        let assets = dates.map { asset($0, "\($0)T12:00:00Z", ratio: 1) }
+        let catalog = TimelineSemanticCatalog(assets: assets)
+        let size = CGSize(width: 402, height: 874)
+        let grid = TimelineSemanticProjection.complete(catalog: catalog, scale: .natural, size: size, isPhone: true, dark: true)
+        let headers = grid.items.indices.filter { grid.items[$0].isHeader }
+        #expect(headers.map { grid.items[$0].assetRange } == [0 ..< 2, 2 ..< 6])
+        let locale = Locale(identifier: "en_US")
+        let titles = headers.map {
+            let range = grid.items[$0].assetRange
+            return TimelineGallery.dateRange(from: assets[range.lowerBound].timelineLocalDate,
+                                             to: assets[range.upperBound - 1].timelineLocalDate, locale: locale)
+        }
+        #expect(titles == ["Dec 19–20, 2026", "Dec 28–31, 2026"])
+        let frames = grid.items.map(\.frame)
+        let first = try #require(headers.first)
+        let second = try #require(headers.last)
+        let top = frames[second].minY - 12
+        #expect(TimelinePinnedDayHeaderGeometry.frame(at: first, frames: frames, headers: headers, top: top).maxY == frames[second].minY)
+        #expect(TimelinePinnedDayHeaderGeometry.activeIndex(frames: frames, headers: headers, top: frames[second].minY) == second)
+        let next = asset("new", "2027-01-01T01:00:00Z", ratio: 1)
+        let last = try #require(assets.last)
+        let year = TimelineSemanticCatalog(assets: [last, next])
+        let crossYear = TimelineSemanticProjection.complete(catalog: year, scale: .natural, size: size, isPhone: true, dark: true)
+        #expect(crossYear.items.filter(\.isHeader).map(\.assetRange) == [0 ..< 2])
+        #expect(TimelineGallery.dateRange(from: last.timelineLocalDate, to: next.timelineLocalDate, locale: locale) == "Dec 31, 2026 – Jan 1, 2027")
+        #expect(catalog.count(at: .day) == dates.count)
+        let square = TimelineSemanticProjection.complete(catalog: catalog, scale: .square, size: size, isPhone: true, dark: true)
+        #expect(square.items.filter(\.isHeader).count == dates.count)
+    }
+
+    @Test @MainActor func shapeSwitchPreservesPartialRowAcrossReversalsUntilScrolling() throws {
+        let catalog = TimelineSemanticCatalog(assets: (0 ..< 120).map { asset(String(format: "%03d", $0), "2026-12-19T12:00:00Z") })
+        let controller = TimelineSemanticCollectionController()
+        defer { controller.stop() }
+        var changes: [TimelineSemanticScale] = []
+        let runtime = TimelineSemanticRuntime()
+        let mediaLibrary = MediaLibraryController()
+        func input(_ catalog: TimelineSemanticCatalog, revision: UInt64) -> TimelineSemanticCollectionView {
+            .init(catalog: catalog, revision: revision, scale: .square, media: mediaLibrary, namespace: nil,
+                  bottomClearance: 84, runtime: runtime, latestRequest: 0, isActive: true,
+                  hiddenThumbnailID: nil, hiddenLivePhotoID: nil, selectAsset: { _, _ in }, selectGroup: { _, _ in },
+                  scaleChanged: { changes.append($0) }, scrolled: { _, _, _ in }, visibleAssetsChanged: { _, _, _ in }, refresh: {})
+        }
+        controller.update(input(catalog, revision: 1))
+        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        let collection = try #require(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        let data = try #require(collection.dataSource as? UICollectionViewDiffableDataSource<Int, String>)
+        func frame(_ id: String) throws -> CGRect {
+            let path = try #require(data.indexPath(for: id))
+            return try #require(collection.layoutAttributesForItem(at: path)).frame.offsetBy(dx: 0, dy: -collection.bounds.minY)
+        }
+        func scroll(into id: String, by amount: CGFloat) throws {
+            let delta = try frame(id).minY + amount
+            collection.contentOffset.y += delta
+            collection.layoutIfNeeded()
+            controller.scrollViewDidScroll(collection)
+        }
+        func finish() throws {
+            let animator = try #require(controller.animator)
+            #expect(animator.duration == 0.35)
+            animator.stopAnimation(false)
+            animator.finishAnimation(at: .end)
+            #expect(controller.animator == nil)
+        }
+        // The leftmost square here lands in the middle of a natural row.
+        try scroll(into: "043", by: 23)
+        let original = try frame("043")
+        #expect(abs(original.minY + 23) < 1)
+        // At half pinch, 041 wraps from the third column to the first.
+        let before = try frame("041")
+        let pinch = SemanticTestPinch()
+        pinch.point = CGPoint(x: 201, y: 437)
+        pinch.testState = .began
+        controller.perform(NSSelectorFromString("pinched:"), with: pinch)
+        pinch.testState = .changed
+        pinch.scale = 0.8
+        controller.perform(NSSelectorFromString("pinched:"), with: pinch)
+        let surface = try #require(controller.view.subviews.last)
+        let media = try #require(surface.subviews.first { $0.accessibilityIdentifier == "semantic-zoom-media" })
+        let tiles = media.subviews.filter { $0.accessibilityIdentifier?.hasPrefix("semantic-zoom-target:") == true }
+        #expect(Set(tiles.compactMap(\.accessibilityIdentifier)).count == tiles.count)
+        let crossing = try #require(tiles.first { $0.accessibilityIdentifier == "semantic-zoom-target:041" })
+        let neighbor = try #require(tiles.first { $0.accessibilityIdentifier == "semantic-zoom-target:043" })
+        #expect(crossing.layer.zPosition > neighbor.layer.zPosition)
+        #expect(crossing.alpha == 1)
+        let halfway = crossing.frame
+        pinch.testState = .ended
+        pinch.scale = 0.75
+        controller.perform(NSSelectorFromString("pinched:"), with: pinch)
+        let after = try frame("041")
+        #expect(abs(halfway.minX - (before.minX + after.minX) / 2) < 1)
+        #expect(abs(halfway.minY - (before.minY + after.minY) / 2) < 1)
+        #expect(abs(halfway.width - (before.width + after.width) / 2) < 1)
+        #expect(abs(halfway.height - (before.height + after.height) / 2) < 1)
+        let destination = try frame("043")
+        #expect(destination.minX > original.minX)
+        #expect(abs(destination.minY - original.minY) < 1)
+        #expect(collection.accessibilityValue == "Natural Aspect · ~4 per row")
+        let settling = try #require(controller.animator)
+        settling.pauseAnimation()
+        settling.fractionComplete = 0.4
+        #expect(!collection.visibleCells.isEmpty)
+        #expect(collection.visibleCells.allSatisfy { $0.contentView.isHidden })
+        controller.changeScale(coarser: false)
+        #expect(crossing.superview === media)
+        #expect(media.superview === surface)
+        try finish()
+        #expect(collection.visibleCells.allSatisfy { !$0.contentView.isHidden })
+        #expect(collection.accessibilityValue == "Square · 4 per row")
+        let reversed = try frame("043")
+        #expect(abs(reversed.minY - original.minY) < 1)
+        controller.changeScale(coarser: true)
+        try finish()
+        controller.changeScale(coarser: false)
+        try finish()
+        let restored = try frame("043")
+        #expect(abs(restored.minY - original.minY) < 1)
+        try scroll(into: "067", by: 11)
+        controller.changeScale(coarser: true)
+        // A catalog update queued with the old preference while settling
+        // must not undo the switch or recenter the partially visible row.
+        let appended = asset("120", "2026-12-19T12:01:00Z")
+        controller.update(input(TimelineSemanticCatalog(assets: catalog.assets + [appended]), revision: 2))
+        try finish()
+        #expect(collection.accessibilityValue == "Natural Aspect · ~4 per row")
+        #expect(data.indexPath(for: appended.id) != nil)
+        let scrolled = try frame("067")
+        #expect(abs(scrolled.minY + 11) < 1)
+        #expect(changes == [.natural, .square, .natural, .square, .natural])
+    }
+
     @Test func assetRowsKeepNewestOnLeftAtBottom() {
         let catalog = TimelineSemanticCatalog(assets: (0 ..< 7).map { asset("\($0)", "2027-01-01T12:00:00Z") })
         let projection = TimelineSemanticProjection.build(catalog: catalog, scale: .square, focusAssetIndex: 6,
@@ -572,7 +786,8 @@ struct TimelineSemanticZoomTests {
             let original = initial.items.filter { !$0.isHeader }
             let reference = try #require(original.first)
             let columns = Set(original.filter { $0.frame.minY == reference.frame.minY }.map(\.frame.minX))
-            #expect(columns.count == (isLandscape ? 5 : 4))
+            // A 3:2 photo needs more horizontal space than a square.
+            #expect(columns.count == (scale == .natural ? 3 : (isLandscape ? 5 : 4)))
             let frames = Dictionary(uniqueKeysWithValues: expanded.items.filter { !$0.isHeader }.map { ($0.id, $0.frame) })
             let delta = try #require(frames[reference.id]).minY - reference.frame.minY
             for item in original {
@@ -588,7 +803,7 @@ struct TimelineSemanticZoomTests {
         CGSize(width: 834, height: 1194),
     ])
     @MainActor func liveTimelineRotationChangesColumnsAndRetainsTheFocusedAsset(scale: TimelineSemanticScale, portrait: CGSize) throws {
-        let catalog = TimelineSemanticCatalog(assets: (0 ..< 140).map { asset("\($0)", "2027-01-01T12:00:00Z") })
+        let catalog = TimelineSemanticCatalog(assets: (0 ..< 140).map { asset("\($0)", "2027-01-01T12:00:00Z", ratio: 1) })
         let controller = TimelineSemanticCollectionController()
         defer { controller.stop() }
         var focusedAssetID: String?
@@ -1366,9 +1581,9 @@ struct TimelineSemanticZoomTests {
         #expect(groups.map(\.id) == old.map { "week:\($0.id.id)" })
     }
 
-    private func asset(_ id: String, _ timestamp: String) -> TimelineAssetSummary {
+    private func asset(_ id: String, _ timestamp: String, ratio: Double = 1.5) -> TimelineAssetSummary {
         TimelineAssetSummary(id: id, ownerID: "owner", capturedAt: date(timestamp), uploadedAt: date(timestamp),
-                             localOffsetHours: 0, mediaKind: .image, durationMilliseconds: nil, aspectRatio: 1.5,
+                             localOffsetHours: 0, mediaKind: .image, durationMilliseconds: nil, aspectRatio: ratio,
                              isFavorite: false, visibility: .timeline, livePhotoVideoID: nil, stack: nil,
                              projectionType: nil, thumbhash: nil, thumbnailRevision: date(timestamp))
     }

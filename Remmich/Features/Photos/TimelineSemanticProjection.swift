@@ -31,6 +31,7 @@ final nonisolated class TimelineSemanticCatalog: Sendable {
     let standardMosaicBlocks: [TimelineSemanticScale: [TimelineRangeMosaicBlockPlan]]
     let landscapeMosaicBlocks: [TimelineSemanticScale: [TimelineRangeMosaicBlockPlan]]
     let preservesSearchRanking: Bool
+    let showsDayHeaders: Bool
 
     init(searchResults: [TimelineAssetSummary]) {
         var seen = Set<String>()
@@ -40,10 +41,12 @@ final nonisolated class TimelineSemanticCatalog: Sendable {
         standardMosaicBlocks = [:]
         landscapeMosaicBlocks = [:]
         preservesSearchRanking = true
+        showsDayHeaders = false
     }
 
-    init(assets source: [TimelineAssetSummary]) {
+    init(assets source: [TimelineAssetSummary], showsDayHeaders: Bool = true) {
         preservesSearchRanking = false
+        self.showsDayHeaders = showsDayHeaders
         var seen = Set<String>()
         assets = source.filter { seen.insert($0.id).inserted }.sorted {
             $0.isOrdered(before: $1)
@@ -153,6 +156,7 @@ final nonisolated class TimelineSemanticCatalog: Sendable {
 nonisolated struct TimelineSemanticProjection: Sendable {
     static let searchTopPadding: CGFloat = 12
     static let bottomPadding: CGFloat = 21
+    static let assetWindowRadius = 180
 
     struct Item: Sendable {
         let id: String
@@ -199,11 +203,29 @@ nonisolated struct TimelineSemanticProjection: Sendable {
         let count = catalog.count(at: scale)
         guard count > 0, !items.isEmpty else { return self }
         let focus = catalog.index(containing: focusAssetIndex, scale: scale) ?? count - 1
-        let radius = scale.isAssets ? 180 : 26
+        let radius = scale.isAssets ? Self.assetWindowRadius : 26
         let requested = requestedRange ?? max(0, focus - radius) ..< min(count, focus + radius + 1)
         let lower = max(0, min(count - 1, requested.lowerBound))
         var range = lower ..< min(count, max(lower + 1, requested.upperBound))
-        if catalog.preservesSearchRanking {
+        if scale == .natural {
+            // Row breaks depend on all preceding aspect ratios. Expand both
+            // boundaries using the complete geometry, never a column modulus.
+            if let first = items.firstIndex(where: { !$0.isHeader && range.contains($0.nodeIndex) }),
+               let last = items.lastIndex(where: { !$0.isHeader && range.contains($0.nodeIndex) })
+            {
+                var start = first
+                var end = last
+                while start > 0, items[start - 1].frame.minY == items[first].frame.minY {
+                    start -= 1
+                }
+                while end + 1 < items.count, items[end + 1].frame.minY == items[last].frame.minY {
+                    end += 1
+                }
+                for item in items[start ... end] where !item.isHeader {
+                    range = min(range.lowerBound, item.nodeIndex) ..< max(range.upperBound, item.nodeIndex + 1)
+                }
+            }
+        } else if catalog.preservesSearchRanking {
             let columns = Self.searchGridMetrics(width: size.width, isPhone: isPhone, scale: scale).columns
             let alignedLower = range.lowerBound / columns * columns
             let alignedUpper = (range.upperBound + columns - 1) / columns * columns
@@ -238,6 +260,17 @@ nonisolated struct TimelineSemanticProjection: Sendable {
             return Self(scale: scale, nodeRange: 0 ..< 0, items: [], height: 0)
         }
         let range = 0 ..< count
+        if scale == .natural {
+            let ranked = catalog.preservesSearchRanking
+            let grid = searchGridMetrics(width: size.width, isPhone: isPhone, scale: scale)
+            let inset = ranked ? 0 : TimelineGridMetrics.horizontalInset(
+                naturalAspectProgress: 1, isPhone: isPhone, squareInset: 2, isDarkMode: dark
+            )
+            let gallery = TimelineGallery(width: max(1, size.width - 2 * inset),
+                                          columns: ranked ? grid.columns : TimelineGridOrder.timelineColumnCount(availableSize: size),
+                                          spacing: ranked ? grid.spacing : 8)
+            return gallery.projection(catalog: catalog, inset: inset)
+        }
         if catalog.preservesSearchRanking {
             let grid = searchGridMetrics(width: size.width, isPhone: isPhone, scale: scale)
             let stride = grid.side + grid.spacing
@@ -255,13 +288,12 @@ nonisolated struct TimelineSemanticProjection: Sendable {
         var items: [Item] = []
         items.reserveCapacity(count + (scale.isAssets ? catalog.count(at: .day) : 0))
         var y: CGFloat = 0
-        let assetSpacing: CGFloat = scale == .natural ? 8 : 2
+        let assetSpacing: CGFloat = 2
         if scale.isAssets {
             let columns = TimelineGridOrder.timelineColumnCount(availableSize: size)
             let baseSide = (size.width - CGFloat(columns - 1) * assetSpacing) / CGFloat(columns)
-            let progress: CGFloat = scale == .natural ? 1 : 0
             let inset = TimelineGridMetrics.horizontalInset(
-                naturalAspectProgress: progress, isPhone: isPhone, squareInset: 2, isDarkMode: dark
+                naturalAspectProgress: 0, isPhone: isPhone, squareInset: 2, isDarkMode: dark
             )
             let side = TimelineGridMetrics.itemWidth(rowWidth: size.width, columns: columns, spacing: assetSpacing, horizontalInset: inset)
             var lower = range.lowerBound
@@ -269,9 +301,11 @@ nonisolated struct TimelineSemanticProjection: Sendable {
                 let dayIndex = catalog.index(containing: lower, scale: .day)!
                 let day = catalog.groups[.day]![dayIndex]
                 let upper = min(range.upperBound, day.assets.upperBound)
-                items.append(Item(id: "header:\(day.id)", nodeIndex: lower, assetRange: day.assets,
-                                  frame: CGRect(x: 0, y: y, width: size.width, height: 36), isHeader: true, isFeatured: false))
-                y += 36
+                if catalog.showsDayHeaders {
+                    items.append(Item(id: "header:\(day.id)", nodeIndex: lower, assetRange: day.assets,
+                                      frame: CGRect(x: 0, y: y, width: size.width, height: 36), isHeader: true, isFeatured: false))
+                    y += 36
+                }
                 let slots = TimelineGridOrder.displaySlots(itemCount: upper - lower, columns: columns)
                 for rowStart in stride(from: 0, to: slots.count, by: columns) {
                     for column in 0 ..< columns {
@@ -313,7 +347,7 @@ nonisolated struct TimelineSemanticProjection: Sendable {
         return Self(scale: scale, nodeRange: range, items: items, height: y + bottomPadding - assetSpacing)
     }
 
-    private static func searchGridMetrics(width: CGFloat, isPhone: Bool, scale: TimelineSemanticScale)
+    static func searchGridMetrics(width: CGFloat, isPhone: Bool, scale: TimelineSemanticScale)
         -> (columns: Int, spacing: CGFloat, side: CGFloat)
     {
         let spacing: CGFloat = scale == .square ? 2 : isPhone ? 12 : 24
