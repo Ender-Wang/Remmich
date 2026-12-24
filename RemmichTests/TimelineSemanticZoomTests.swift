@@ -552,8 +552,11 @@ struct TimelineSemanticZoomTests {
     }
 
     @Test func naturalGalleryJustifiesMixedRowsAndCapsTheLeadingRemainder() throws {
+        // The ratios describe newest-first rows. Equal capture times would sort by ID.
         let ratios: [Double] = [0.5, 2, 1.5, 1, 1, 1, 1, 0.5]
-        let assets = ratios.enumerated().map { asset("\($0.offset)", "2026-12-19T12:00:00Z", ratio: $0.element) }
+        let assets = ratios.enumerated().map { index, ratio in
+            asset("\(index)", String(format: "2026-12-19T12:00:%02dZ", ratios.count - index), ratio: ratio)
+        }
         let catalog = TimelineSemanticCatalog(assets: Array(assets.reversed()))
         let size = CGSize(width: 424, height: 900)
         let full = TimelineSemanticProjection.complete(catalog: catalog, scale: .natural, size: size, isPhone: true, dark: false)

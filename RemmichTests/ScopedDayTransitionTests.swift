@@ -64,7 +64,8 @@ struct ScopedDayTransitionTests {
             #expect(runtime.target(assetID: "day-79", scope: .range(scope)) == nil)
             let newestRow = assets.compactMap { runtime.target(assetID: $0.id, scope: .range(scope)) }
                 .filter { abs($0.imageFrame.midY - initial.imageFrame.midY) < 1 }
-            #expect(newestRow.count == (landscape ? 5 : 4))
+            // Natural Aspect fits more of these 1:2 portraits than the Square column target.
+            #expect(newestRow.count == (landscape ? 10 : 7))
         }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
