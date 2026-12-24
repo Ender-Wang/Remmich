@@ -56,7 +56,7 @@ struct AuthenticationMiddlewareTests {
         }
     }
 
-    @Test func blocksServerMutation() async throws {
+    @Test func blocksServerMutation() async {
         let middleware = AuthenticationMiddleware(credential: nil)
         let request = HTTPRequest(method: .delete, scheme: "https", authority: "example.com", path: "/api/assets/id")
         await #expect(throws: ImmichAPIError.readOnlyPolicyViolation(operationID: "deleteAssets")) {
@@ -73,14 +73,14 @@ struct AuthenticationMiddlewareTests {
     }
 
     @Test(arguments: ["login", "logout"])
-    func permitsSessionOperations(operationID: String) throws {
+    func permitsSessionOperations(operationID: String) {
         let request = HTTPRequest(method: .post, scheme: "https", authority: "example.com", path: "/api/auth")
         #expect(throws: Never.self) {
             try ReadOnlyOperationPolicy.validate(request: request, operationID: operationID)
         }
     }
 
-    @Test func permitsMetadataSearchButNotOtherPosts() throws {
+    @Test func permitsMetadataSearchButNotOtherPosts() {
         let search = HTTPRequest(method: .post, scheme: "https", authority: "example.com", path: "/api/search/metadata")
         #expect(throws: Never.self) {
             try ReadOnlyOperationPolicy.validate(request: search, operationID: "searchAssets")

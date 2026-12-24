@@ -40,7 +40,7 @@ struct QueuedGETTransportTests {
         }
     }
 
-    @Test func preservesCancellationForTheCallingPipeline() async throws {
+    @Test func preservesCancellationForTheCallingPipeline() async {
         let transport = ImmichQueuedGETTransport { _, _ in throw CancellationError() }
         await #expect(throws: CancellationError.self) {
             try await transport.send(HTTPRequest(method: .get, scheme: "https", authority: "photos.example", path: "/assets"),
