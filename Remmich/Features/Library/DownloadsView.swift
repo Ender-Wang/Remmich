@@ -375,6 +375,7 @@ struct MediaDownloadButton<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let asset: TimelineAssetSummary
     let media: MediaLibraryController
+    var knownSizes: [MediaExportResource: Int64] = [:]
     @ViewBuilder var label: (Bool) -> Content
     @State private var presentation: MediaExportPresentation?
     @State private var qualityHeight: CGFloat = 350
@@ -391,7 +392,8 @@ struct MediaDownloadButton<Content: View>: View {
             historyExpanded = false
             sheetSizing.reset(compactDetent)
             withAnimation(panelAnimation) {
-                presentation = .init(asset: asset, namespace: namespace, cachedTiers: media.registeredExportTiers(for: asset))
+                presentation = .init(asset: asset, namespace: namespace, cachedTiers: media.registeredExportTiers(for: asset),
+                                     sizes: knownSizes.filter { $0.value > 0 })
             }
         } label: {
             label(saved)
@@ -485,6 +487,7 @@ private struct MediaExportPresentation: Identifiable {
     let asset: TimelineAssetSummary
     let namespace: String
     let cachedTiers: Set<MediaExportTier>
+    let sizes: [MediaExportResource: Int64]
 }
 
 private struct MediaExportQualityView: View {
@@ -496,6 +499,9 @@ private struct MediaExportQualityView: View {
     @Binding var contentHeight: CGFloat
     let openDownloads: () -> Void
     @State private var cached: Set<MediaExportTier>
+    @State private var sizes: [MediaExportResource: Int64]
+    @State private var inventoryReady = false
+    @State private var checkingSizes = true
     @State private var headerHeight: CGFloat = 0
     @State private var bodyHeight: CGFloat = 0
 
@@ -508,6 +514,7 @@ private struct MediaExportQualityView: View {
         _contentHeight = contentHeight
         self.openDownloads = openDownloads
         _cached = State(initialValue: selection.cachedTiers)
+        _sizes = State(initialValue: selection.sizes)
     }
 
     var body: some View {
@@ -537,15 +544,23 @@ private struct MediaExportQualityView: View {
                     VStack(spacing: 0) {
                         let tiers = MediaExportTier.choices(video: asset.mediaKind == .video, live: asset.livePhotoVideoID != nil)
                         ForEach(tiers) { tier in
+                            let size = sizeLabel(for: tier)
                             let saved = media.exports.isSaved(asset: asset, tier: tier)
-                            let active = media.exports.jobs.first { $0.assetID == asset.id && $0.revision == asset.thumbnailRevision && $0.tier == tier && ($0.stage.isActive || $0.stage == .paused) }
+                            let active = activeJob(for: tier)
                             Button {
                                 media.exports.enqueue(asset: asset, tier: tier, expectedNamespace: namespace)
                             } label: {
                                 HStack(spacing: 12) {
                                     Text(tier.rawValue + (asset.mediaKind == .video ? " video" : ""))
                                         .font(.body.weight(.medium))
-                                    Spacer()
+                                    Spacer(minLength: 0)
+                                    Text(size)
+                                        .font(.subheadline.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                        .multilineTextAlignment(.trailing)
+                                        .contentTransition(.opacity)
+                                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: size)
+                                        .accessibilityHidden(true)
                                     Group {
                                         if let active, !saved {
                                             if active.stage == .paused {
@@ -576,7 +591,7 @@ private struct MediaExportQualityView: View {
                             .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: saved)
                             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: active?.stage)
                             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: active?.id)
-                            .accessibilityValue(saved ? "Saved to Photos" : active?.stage.title ?? "")
+                            .accessibilityValue(accessibilityValue(size: size, saved: saved, active: active))
                             .accessibilityIdentifier("download-tier-\(tier.rawValue.lowercased())")
                             if tier != tiers.last {
                                 Divider().padding(.horizontal, 4)
@@ -626,12 +641,44 @@ private struct MediaExportQualityView: View {
                 dismiss()
             }
         }
-        .task(id: MediaExportCacheProbe(endpoint: media.activeAPIURL, inventoryRevision: media.thumbnailInventoryRevision)) {
+        .task(id: media.thumbnailInventoryRevision) {
             guard media.scope?.cacheNamespace == namespace else { dismiss(); return }
-            let available = await media.exportCachedTiers(for: asset)
+            let inventory = await media.exportInventory(for: asset)
             guard !Task.isCancelled, media.scope?.cacheNamespace == namespace else { return }
-            cached = available
+            cached = inventory.cached
+            sizes.merge(inventory.sizes) { _, local in local }
+            inventoryReady = true
         }
+        // Background thumbnail batches should never restart ongoing network lookups.
+        .task(id: MediaExportSizeLookup(scope: media.scope, endpoint: media.activeAPIURL, inventoryReady: inventoryReady)) {
+            guard inventoryReady, media.scope?.cacheNamespace == namespace else { return }
+            checkingSizes = true
+            let missing = MediaExportResource.resources(for: asset).filter { sizes[$0] == nil }
+            await media.lookupExportSizes(for: missing) { file, bytes in
+                if sizes[file] == nil { sizes[file] = bytes }
+            }
+            if !Task.isCancelled { checkingSizes = false }
+        }
+    }
+
+    private func activeJob(for tier: MediaExportTier) -> MediaExportJob? {
+        media.exports.jobs.first {
+            $0.assetID == asset.id && $0.revision == asset.thumbnailRevision && $0.tier == tier
+                && ($0.stage.isActive || $0.stage == .paused)
+        }
+    }
+
+    private func accessibilityValue(size: String, saved: Bool, active: MediaExportJob?) -> String {
+        let spokenSize = size == "…" ? "Checking size" : size
+        guard let status = saved ? "Saved to Photos" : active?.stage.title else { return spokenSize }
+        return "\(spokenSize), \(status)"
+    }
+
+    private func sizeLabel(for tier: MediaExportTier) -> String {
+        guard let total = MediaExportResource.total(for: asset, tier: tier, sizes: sizes) else {
+            return checkingSizes ? "…" : "Size unavailable"
+        }
+        return ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
     }
 
     private var doneButton: some View {
@@ -643,9 +690,10 @@ private struct MediaExportQualityView: View {
     }
 }
 
-private struct MediaExportCacheProbe: Hashable {
+private struct MediaExportSizeLookup: Hashable {
+    let scope: MediaAccountScope?
     let endpoint: URL?
-    let inventoryRevision: Int
+    let inventoryReady: Bool
 }
 
 struct MediaExportProgressBadge: View {

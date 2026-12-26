@@ -15,7 +15,15 @@ actor MediaExportFiles {
     }
 
     nonisolated static func isFullSize(_ data: Data, width: Int?, height: Int?) -> Bool {
-        guard let width, let height, let source = CGImageSourceCreateWithData(data as CFData, nil),
+        isFullSize(CGImageSourceCreateWithData(data as CFData, nil), width: width, height: height)
+    }
+
+    nonisolated static func isFullSize(_ url: URL, width: Int?, height: Int?) -> Bool {
+        isFullSize(CGImageSourceCreateWithURL(url as CFURL, nil), width: width, height: height)
+    }
+
+    private nonisolated static func isFullSize(_ source: CGImageSource?, width: Int?, height: Int?) -> Bool {
+        guard let width, let height, let source,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
               let actualWidth = properties[kCGImagePropertyPixelWidth as String] as? NSNumber,
               let actualHeight = properties[kCGImagePropertyPixelHeight as String] as? NSNumber else { return false }

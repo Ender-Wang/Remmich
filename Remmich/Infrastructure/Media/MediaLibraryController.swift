@@ -417,38 +417,80 @@ final class MediaLibraryController {
         return [.thumbnail]
     }
 
-    /// Menu availability only: look up this asset's registered keys and check
-    /// file existence. Reading/validating media belongs to the selected save.
-    func exportCachedTiers(for asset: TimelineAssetSummary) async -> Set<MediaExportTier> {
-        guard let owner = scope else { return [] }
+    nonisolated struct ExportInventory: Sendable {
+        var cached: Set<MediaExportTier> = []
+        var sizes: [MediaExportResource: Int64] = [:]
+    }
+
+    /// Inspect only this revision's registered files. Never load a video or
+    /// an entire original into memory to populate the quality menu.
+    func exportInventory(for asset: TimelineAssetSummary) async -> ExportInventory {
+        guard let owner = scope else { return .init() }
         let cache = pipeline?.configuration.dataCache
         let managed = warmedThumbnailURLs[Self.warmedThumbnailKey(assetID: asset.id, revision: asset.thumbnailRevision)]
         let stored = await exportManifestLoad?.value ?? [:]
-        guard scope == owner else { return [] }
-        func keys(assetID: String, tier: MediaExportTier) -> [String] {
-            let key = "\(assetID)|\(asset.thumbnailRevision.timeIntervalSince1970)|\(tier.derivative.rawValue)"
+        guard scope == owner, !Task.isCancelled else { return .init() }
+        let detail = await exports.detailReader?.cachedAssetDetail(id: asset.id)
+        guard scope == owner, !Task.isCancelled else { return .init() }
+        let candidates = MediaExportResource.resources(for: asset).map { file in
+            let key = "\(file.assetID)|\(asset.thumbnailRevision.timeIntervalSince1970)|\(file.tier.derivative.rawValue)"
             var seen = Set<String>()
-            return ((exportRequestIDs[key] ?? []) + (stored[key] ?? [])).filter { seen.insert($0).inserted }
+            let ids = ((exportRequestIDs[key] ?? []) + (stored[key] ?? [])).filter { seen.insert($0).inserted }
+            return (file, ids)
         }
-        let candidates = Dictionary(uniqueKeysWithValues: MediaExportTier.choices(video: asset.mediaKind == .video, live: asset.livePhotoVideoID != nil)
-            .map { ($0, keys(assetID: asset.id, tier: $0)) })
-        let motionKeys = asset.livePhotoVideoID.map { keys(assetID: $0, tier: .original) }
-        let available = await Task.detached(priority: .utility) {
-            var result = Set<MediaExportTier>()
-            for (tier, ids) in candidates where ids.contains(where: { cache?.containsData(for: $0) == true }) {
-                result.insert(tier)
+        let inventory = await Task.detached(priority: .utility) {
+            var result = ExportInventory()
+            if let bytes = detail?.fileSizeBytes, bytes > 0 {
+                result.sizes[.init(assetID: asset.id, tier: .original)] = Int64(bytes)
             }
-            if let motionKeys {
-                if !motionKeys.contains(where: { cache?.containsData(for: $0) == true }) {
-                    result.remove(.original)
+            var local = Set<MediaExportResource>()
+            for (file, ids) in candidates {
+                let url: URL?
+                if file.tier == .thumbnail, let managed, FileManager.default.fileExists(atPath: managed.path) {
+                    url = managed
+                } else if let id = ids.first(where: { cache?.containsData(for: $0) == true }) {
+                    url = (cache as? DataCache)?.url(for: id)
+                } else {
+                    continue
                 }
-            } else if asset.mediaKind != .video, let managed, FileManager.default.fileExists(atPath: managed.path) {
-                result.insert(.thumbnail)
+                local.insert(file)
+                if let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0,
+                   file.tier != .full || MediaExportFiles.isFullSize(url, width: detail?.width, height: detail?.height)
+                {
+                    result.sizes[file] = Int64(size)
+                }
+            }
+            if asset.livePhotoVideoID == nil || local.count == candidates.count {
+                result.cached = Set(local.map(\.tier))
             }
             return result
         }.value
-        guard scope == owner else { return [] }
-        return available
+        guard scope == owner, !Task.isCancelled else { return .init() }
+        return inventory
+    }
+
+    func lookupExportSizes(for files: [MediaExportResource], onSize: (MediaExportResource, Int64) -> Void) async {
+        guard !files.isEmpty, let owner = scope, let endpoint = activeAPIURL, let session, !Task.isCancelled else { return }
+        let probe = MediaExportSizeProbe.makeSession()
+        defer { probe.invalidateAndCancel() }
+        await withTaskGroup(of: (MediaExportResource, Int64?).self) { group in
+            for file in files {
+                guard let url = downloadURL(assetID: file.assetID, derivative: file.tier.derivative, endpoint: endpoint) else { continue }
+                var request = URLRequest(url: url)
+                request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+                group.addTask { [request] in
+                    let bytes = await MediaExportSizeProbe.size(for: request, tier: file.tier, session: probe)
+                    return (file, bytes)
+                }
+            }
+            for await (file, bytes) in group {
+                guard !Task.isCancelled, scope == owner, activeAPIURL == endpoint else {
+                    group.cancelAll()
+                    return
+                }
+                if let bytes { onSize(file, bytes) }
+            }
+        }
     }
 
     nonisolated static func viewerPreviewDescriptor(

@@ -35,6 +35,29 @@ nonisolated enum MediaExportTier: String, Codable, CaseIterable, Identifiable, S
     }
 }
 
+/// A Live Photo has two source files behind its single Original choice.
+nonisolated struct MediaExportResource: Hashable, Sendable {
+    let assetID: String
+    let tier: MediaExportTier
+
+    static func resources(for asset: TimelineAssetSummary) -> [Self] {
+        var files = MediaExportTier.choices(video: asset.mediaKind == .video, live: asset.livePhotoVideoID != nil)
+            .map { Self(assetID: asset.id, tier: $0) }
+        if let motionID = asset.livePhotoVideoID {
+            files.append(Self(assetID: motionID, tier: .original))
+        }
+        return files
+    }
+
+    static func total(for asset: TimelineAssetSummary, tier: MediaExportTier, sizes: [Self: Int64]) -> Int64? {
+        guard let bytes = sizes[Self(assetID: asset.id, tier: tier)], bytes > 0 else { return nil }
+        guard let motionID = asset.livePhotoVideoID else { return bytes }
+        guard tier == .original, let motion = sizes[Self(assetID: motionID, tier: .original)],
+              motion > 0, bytes <= Int64.max - motion else { return nil }
+        return bytes + motion
+    }
+}
+
 nonisolated enum MediaExportStage: String, Codable, Sendable {
     case queued, preparing, downloading, waiting, paused, awaitingPhotos, saving, completed, cancelled, failed, uncertain
     var isActive: Bool {

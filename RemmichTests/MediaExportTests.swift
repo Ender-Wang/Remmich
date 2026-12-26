@@ -8,6 +8,19 @@ import UniformTypeIdentifiers
 
 @Suite(.serialized)
 struct MediaExportTests {
+    @Test func exportSizeKeepsEachQualitySeparateAndRequiresBothLiveComponents() {
+        let photo = asset("still")
+        var sizes: [MediaExportResource: Int64] = [.init(assetID: "still", tier: .original): 5000]
+        #expect(MediaExportResource.total(for: photo, tier: .original, sizes: sizes) == 5000)
+        #expect(MediaExportResource.total(for: photo, tier: .preview, sizes: sizes) == nil)
+        let live = asset("still", motion: "motion")
+        #expect(MediaExportResource.resources(for: live).map(\.assetID) == ["still", "motion"])
+        #expect(MediaExportResource.total(for: live, tier: .original, sizes: sizes) == nil)
+        sizes[.init(assetID: "motion", tier: .original)] = 3000
+        #expect(MediaExportResource.total(for: live, tier: .original, sizes: sizes) == 8000)
+        #expect(MediaExportResource.total(for: photo, tier: .original, sizes: sizes) == 5000)
+    }
+
     @Test func exportClockStopsDuringPauseAndNetworkWaitAndSurvivesPersistence() throws {
         var item = job()
         item.startedAt = Date(timeIntervalSince1970: 100)
@@ -405,9 +418,9 @@ struct MediaExportTests {
                              name: "Test", isAdmin: false, serverVersion: .init(major: 3, minor: 2, patch: 0, prerelease: nil)))
     }
 
-    private func asset(_ id: String) -> TimelineAssetSummary {
+    private func asset(_ id: String, motion: String? = nil) -> TimelineAssetSummary {
         .init(id: id, ownerID: "test", capturedAt: .now, uploadedAt: .now, localOffsetHours: 8, mediaKind: .image,
-              durationMilliseconds: nil, aspectRatio: 1, isFavorite: false, visibility: .timeline, livePhotoVideoID: nil,
+              durationMilliseconds: nil, aspectRatio: 1, isFavorite: false, visibility: .timeline, livePhotoVideoID: motion,
               stack: nil, projectionType: nil, thumbhash: nil, thumbnailRevision: Date(timeIntervalSince1970: 100))
     }
 

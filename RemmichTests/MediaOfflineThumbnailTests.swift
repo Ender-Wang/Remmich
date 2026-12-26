@@ -95,10 +95,19 @@ struct MediaOfflineThumbnailTests {
         let pipeline = try #require(media.pipeline)
         // Menu eligibility is deliberately provisional. This isn't decoded or
         // validated until the chosen save prepares the real resource.
-        pipeline.cache.storeCachedData(Data("unvalidated cached bytes".utf8), for: request)
+        let bytes = Data("unvalidated cached bytes".utf8)
+        pipeline.cache.storeCachedData(bytes, for: request)
+        (pipeline.configuration.dataCache as? DataCache)?.flush()
         let asset = summary(id: descriptor.assetID, revision: descriptor.updatedAt)
-        #expect(await media.exportCachedTiers(for: asset) == [.thumbnail])
-        #expect(await media.exportCachedTiers(for: summary(id: "another-asset", revision: descriptor.updatedAt)).isEmpty)
+        let inventory = await media.exportInventory(for: asset)
+        #expect(inventory.cached == [.thumbnail])
+        #expect(inventory.sizes == [.init(assetID: descriptor.assetID, tier: .thumbnail): Int64(bytes.count)])
+        #expect(await media.exportInventory(for: summary(id: "another-asset", revision: descriptor.updatedAt)).cached.isEmpty)
+        #expect(await media.exportInventory(for: summary(id: descriptor.assetID, revision: .distantFuture)).sizes.isEmpty)
+        await media.lookupExportSizes(for: MediaExportResource.resources(for: asset)) { _, _ in
+            Issue.record("Offline lookups should return no remote sizes")
+        }
+        #expect(media.exports.jobs.isEmpty)
         #expect(loader.loadCount == 0)
     }
 

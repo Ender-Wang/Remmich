@@ -1943,12 +1943,30 @@ struct AssetViewerView: View {
     @ViewBuilder
     private func downloadAction(standalone: Bool) -> some View {
         if media.canDownloadAssets, let asset = session.selectedAsset {
-            MediaDownloadButton(asset: asset, media: media) { saved in
+            MediaDownloadButton(asset: asset, media: media, knownSizes: exportSizes(for: asset)) { saved in
                 bottomActionIcon(saved ? "checkmark" : AssetViewerExportAction.download.systemImage,
                                  offsetY: saved ? 0 : -3, standalone: standalone)
             }
             .accessibilityIdentifier("asset-viewer-download")
         }
+    }
+
+    private func exportSizes(for asset: TimelineAssetSummary) -> [MediaExportResource: Int64] {
+        var sizes: [MediaExportResource: Int64] = [:]
+        if let bytes = selectedAssetDetail?.fileSizeBytes {
+            sizes[.init(assetID: asset.id, tier: .original)] = Int64(bytes)
+        }
+        if asset.mediaKind == .video {
+            if let video = videoPlaybackMetadata(for: asset), let bytes = video.fileSizeBytes {
+                sizes[.init(assetID: asset.id, tier: video.source)] = Int64(bytes)
+            }
+        } else if let image = renderedImageMetadataByAssetID[asset.id], let bytes = image.fileSizeBytes {
+            sizes[.init(assetID: asset.id, tier: image.source.exportTier)] = Int64(bytes)
+        }
+        if let motion = asset.livePhotoVideoID, let bytes = livePhotoMotionByteCounts[asset.id] {
+            sizes[.init(assetID: motion, tier: .original)] = Int64(bytes)
+        }
+        return sizes
     }
 
     private func bottomActionIcon(_ name: String, offsetY: CGFloat = 0, standalone: Bool) -> some View {

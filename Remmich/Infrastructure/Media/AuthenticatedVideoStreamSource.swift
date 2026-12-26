@@ -286,7 +286,7 @@ final nonisolated class AuthenticatedVideoStreamSource: NSObject, @unchecked Sen
         }
     }
 
-    private static func parsedContentRange(
+    static func parsedContentRange(
         response: HTTPURLResponse
     ) -> (range: Range<Int64>, totalLength: Int64)? {
         guard let value = response.value(forHTTPHeaderField: "Content-Range"),
