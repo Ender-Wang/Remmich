@@ -115,7 +115,7 @@ struct TimelineAssetBadgeOverlay: View {
 
     static func isVisible(for asset: TimelineAssetSummary) -> Bool {
         asset.livePhotoVideoID != nil
-            || asset.showsGlobe
+            || asset.showsGlobe || asset.isPanorama
     }
 
     var body: some View {
@@ -128,6 +128,8 @@ struct TimelineAssetBadgeOverlay: View {
                 PhotoSphereMark()
                     .shadow(color: .black.opacity(0.7), radius: 1)
                     .opacity(hiddenLivePhotoBadgeAssetID == asset.id ? 0 : 1)
+            } else if asset.isPanorama {
+                Image(systemName: "pano")
             }
         }
         .font(.caption2.weight(.semibold))

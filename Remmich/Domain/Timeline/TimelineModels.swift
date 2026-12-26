@@ -206,6 +206,10 @@ nonisolated struct TimelineAssetSummary: Codable, Hashable, Identifiable, Sendab
         showsGlobe ? 1 : aspectRatio
     }
 
+    var isPanorama: Bool {
+        mediaKind == .image && aspectRatio.isFinite && aspectRatio >= 2.5
+    }
+
     /// Immich's capture-local wall clock encoded on a UTC calendar. The
     /// supplied offset belongs to this capture, including its DST state.
     var captureLocalDate: Date {

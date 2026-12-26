@@ -280,6 +280,8 @@ struct ZoomableStillImageView: View {
         ZoomableImageScrollView(
             image: image,
             assetID: asset.id,
+            panoramaRatio: asset.isPanorama ? asset.aspectRatio : nil,
+            panoramaAction: isSelected ? photoMode.action : 0,
             fitRect: fitRect,
             reduceMotion: reduceMotion,
             animatesFitChanges: animatesFitChanges,
@@ -417,9 +419,33 @@ struct ZoomableStillImageView: View {
     }
 }
 
+/// UIScrollView zooms a viewport-sized canvas with the fitted image centered inside it.
+nonisolated struct PanoramaFit {
+    static let maximumScale: CGFloat = 16
+    let viewport: CGSize
+    let scale: CGFloat
+
+    init?(ratio: Double, viewport: CGSize) {
+        guard ratio.isFinite, ratio >= 2.5, viewport.width > 0, viewport.height > 0 else { return nil }
+        let scale = viewport.height * CGFloat(ratio) / viewport.width
+        guard scale > 1.01, scale <= Self.maximumScale else { return nil }
+        self.viewport = viewport
+        self.scale = scale
+    }
+
+    func rect(center: CGFloat) -> CGRect {
+        let width = viewport.width / scale
+        let height = viewport.height / scale
+        let x = min(viewport.width - width, max(0, center * viewport.width - width / 2))
+        return CGRect(x: x, y: (viewport.height - height) / 2, width: width, height: height)
+    }
+}
+
 private struct ZoomableImageScrollView: UIViewRepresentable {
     let image: UIImage
     let assetID: String
+    let panoramaRatio: Double?
+    let panoramaAction: Int
     let fitRect: CGRect
     let reduceMotion: Bool
     let animatesFitChanges: Bool
@@ -445,7 +471,7 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
         context.coordinator.canvas.imageView.backgroundColor = .clear
         scrollView.delegate = context.coordinator
         scrollView.minimumZoomScale = 1
-        scrollView.maximumZoomScale = 5
+        scrollView.maximumZoomScale = panoramaRatio == nil ? 5 : PanoramaFit.maximumScale
         scrollView.bouncesZoom = true
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
@@ -487,8 +513,11 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
         singleTap.require(toFail: livePhotoPress)
         scrollView.addGestureRecognizer(singleTap)
         context.coordinator.scrollView = scrollView
-        scrollView.viewportDidResize = { [weak coordinator = context.coordinator] in
-            coordinator?.viewportDidResize()
+        scrollView.viewportWillResize = { [weak coordinator = context.coordinator] in
+            coordinator?.isResettingZoom = true
+        }
+        scrollView.viewportDidResize = { [weak coordinator = context.coordinator] center in
+            coordinator?.viewportDidResize(center: center)
         }
         scrollView.accessibilityCustomActions = context.coordinator.accessibilityActions
         return scrollView
@@ -498,6 +527,16 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
         context.coordinator.zoomChanged = zoomChanged
         context.coordinator.livePhotoPressChanged = livePhotoPressChanged
         context.coordinator.toggleChrome = toggleChrome
+        context.coordinator.panoramaRatio = panoramaRatio
+        if context.coordinator.panoramaAction != panoramaAction {
+            context.coordinator.panoramaAction = panoramaAction
+            if panoramaAction > 0, panoramaRatio != nil {
+                Task { @MainActor [weak coordinator = context.coordinator] in
+                    guard let coordinator, coordinator.panoramaAction == panoramaAction else { return }
+                    coordinator.togglePanorama(animated: !reduceMotion)
+                }
+            }
+        }
         if context.coordinator.livePhotoPressRecognizer?.isEnabled == true,
            !supportsLivePhotoPlayback
         {
@@ -538,6 +577,7 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
     static func dismantleUIView(_ scrollView: ViewerZoomScrollView, coordinator: Coordinator) {
         coordinator.cancelLivePhotoPress()
         scrollView.delegate = nil
+        scrollView.viewportWillResize = nil
         scrollView.viewportDidResize = nil
     }
 
@@ -549,6 +589,9 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
         var isResettingZoom = false
         var isZoomTransitionActive = false
         var lastReportedZoomed = false
+        var panoramaRatio: Double?
+        var panoramaAction = 0
+        private var fillingHeight = false
         private var isLivePhotoPressActive = false
         private var requestedFitRect = CGRect.zero
         private var didApplyInitialFitRect = false
@@ -581,6 +624,9 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
 
         func scrollViewWillBeginZooming(_: UIScrollView, with _: UIView?) {
             guard !isResettingZoom else { return }
+            if scrollView?.pinchGestureRecognizer?.state == .began {
+                fillingHeight = false
+            }
             isZoomTransitionActive = true
             reportZoom(true)
         }
@@ -598,7 +644,31 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
             let remainsZoomed = scrollView.zoomScale > scrollView.minimumZoomScale + 0.01
             reportZoom(remainsZoomed)
             if !remainsZoomed {
+                fillingHeight = false
                 applyRequestedFitRect()
+            }
+        }
+
+        func togglePanorama(animated: Bool) {
+            guard let scrollView, let panoramaRatio else { return }
+            if scrollView.zoomScale > 1.01 || fillingHeight {
+                fillingHeight = false
+                scrollView.setZoomScale(1, animated: animated)
+            } else if let fit = PanoramaFit(ratio: panoramaRatio, viewport: scrollView.bounds.size) {
+                fillingHeight = true
+                scrollView.zoom(to: fit.rect(center: 0.5), animated: animated)
+            }
+            if !animated {
+                isZoomTransitionActive = false
+                reportZoom(fillingHeight)
+            }
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard fillingHeight, !isResettingZoom, !isZoomTransitionActive, !scrollView.isZooming else { return }
+            let y = (scrollView.contentSize.height - scrollView.bounds.height) / 2
+            if abs(scrollView.contentOffset.y - y) > 0.5 {
+                scrollView.contentOffset.y = y
             }
         }
 
@@ -612,14 +682,24 @@ private struct ZoomableImageScrollView: UIViewRepresentable {
             applyRequestedFitRect()
         }
 
-        func viewportDidResize() {
+        func viewportDidResize(center: CGFloat) {
+            defer { isResettingZoom = false }
             isZoomTransitionActive = false
-            reportZoom(false)
             applyRequestedFitRect()
+            if fillingHeight, let scrollView, let panoramaRatio,
+               let fit = PanoramaFit(ratio: panoramaRatio, viewport: scrollView.bounds.size)
+            {
+                canvas.fitRect = CGRect(origin: .zero, size: scrollView.bounds.size)
+                scrollView.zoom(to: fit.rect(center: center), animated: false)
+            } else {
+                fillingHeight = false
+                reportZoom(false)
+            }
         }
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
             guard let scrollView else { return }
+            fillingHeight = false
             if scrollView.zoomScale > scrollView.minimumZoomScale + 0.01 {
                 isZoomTransitionActive = true
                 scrollView.setZoomScale(scrollView.minimumZoomScale, animated: true)
@@ -749,7 +829,8 @@ private final class ViewerZoomCanvasView: UIView {
 
 private final class ViewerZoomScrollView: UIScrollView {
     weak var zoomTarget: UIView?
-    var viewportDidResize: (() -> Void)?
+    var viewportWillResize: (() -> Void)?
+    var viewportDidResize: ((CGFloat) -> Void)?
     private var lastViewportSize = CGSize.zero
 
     override func layoutSubviews() {
@@ -759,15 +840,17 @@ private final class ViewerZoomScrollView: UIScrollView {
               bounds.height > 0,
               lastViewportSize != bounds.size
         else { return }
+        let center = (contentOffset.x + lastViewportSize.width / 2) / max(1, contentSize.width)
         lastViewportSize = bounds.size
         let wasZoomed = zoomScale > minimumZoomScale + 0.01
         if wasZoomed {
+            viewportWillResize?()
             setZoomScale(minimumZoomScale, animated: false)
         }
         zoomTarget.frame = CGRect(origin: .zero, size: bounds.size)
         contentSize = bounds.size
         if wasZoomed {
-            viewportDidResize?()
+            viewportDidResize?(center)
         }
     }
 }

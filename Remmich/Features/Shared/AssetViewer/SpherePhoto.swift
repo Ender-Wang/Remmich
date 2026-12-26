@@ -12,6 +12,7 @@ nonisolated struct ViewerPhotoMode: Equatable {
 
     var sphere = Sphere.waiting
     var interacted = false
+    var action = 0
 
     var sphereReady: Bool { sphere == .active || sphere == .flat }
 

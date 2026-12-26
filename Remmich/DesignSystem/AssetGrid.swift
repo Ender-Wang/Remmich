@@ -703,6 +703,8 @@ struct TimelineAssetThumbnail: View {
         values.append(asset.mediaKind == .video ? "Video" : "Photo")
         if asset.showsGlobe {
             values.append("360 degrees")
+        } else if asset.isPanorama {
+            values.append("Panorama")
         }
         if asset.isFavorite {
             values.append("Favorite")

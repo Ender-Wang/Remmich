@@ -1126,6 +1126,7 @@ struct AssetViewerView: View {
                         resumeMemoryAutoRotation()
                     }
                     guard !isMemoryViewer,
+                          !asset.isPanorama,
                           isZoomed,
                           chromeVisible,
                           !showsInfo
@@ -1332,6 +1333,9 @@ struct AssetViewerView: View {
         mediaRect: CGRect
     ) -> some View {
         let showsFilmstrip = !session.isVideoPlayback
+        let canFitPanorama = session.selectedAsset.map {
+            $0.isPanorama && PanoramaFit(ratio: $0.aspectRatio, viewport: viewportSize) != nil
+        } ?? false
         let usesLandscapeVideoLayout = session.isVideoPlayback
             && viewportSize.width > viewportSize.height
         let actionColumnWidth = usesLandscapeVideoLayout
@@ -1386,6 +1390,22 @@ struct AssetViewerView: View {
             .frame(height: controlHitSize)
             .padding(.horizontal, 16)
             .padding(.top, 8)
+            ZStack {
+                if canFitPanorama {
+                    Button(zoomedAssetID == session.selectedAssetID ? "Fit" : "Fill Height") {
+                        photoMode.action += 1
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("viewer-panorama-fit")
+                    .padding(.top, 6)
+                    .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: canFitPanorama)
+            .opacity(1 - infoProgress)
+            .allowsHitTesting(infoProgress < 0.5)
+            .accessibilityHidden(infoProgress >= 0.5)
 
             Spacer()
 

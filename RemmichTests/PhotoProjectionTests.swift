@@ -60,6 +60,21 @@ struct PhotoProjectionTests {
         #expect(cache[updated] == nil)
     }
 
+    @Test func panoramaFillsHeightAndBoundsBothEndsAfterRotation() throws {
+        #expect(asset(ratio: 2.5).isPanorama)
+        #expect(!asset(ratio: 2.49).isPanorama)
+        #expect(!asset(ratio: 3, kind: .video).isPanorama)
+        for viewport in [CGSize(width: 402, height: 874), CGSize(width: 874, height: 402)] {
+            let fit = try #require(PanoramaFit(ratio: 4, viewport: viewport))
+            #expect(abs(fit.rect(center: 0.5).height - viewport.width / 4) < 0.001)
+            #expect(fit.rect(center: 0).minX == 0)
+            #expect(abs(fit.rect(center: 1).maxX - viewport.width) < 0.001)
+            #expect(abs(fit.rect(center: 0.6).midX / viewport.width - 0.6) < 0.001)
+            #expect(PanoramaFit(ratio: 2, viewport: viewport) == nil)
+            #expect(PanoramaFit(ratio: 100, viewport: viewport) == nil)
+        }
+    }
+
     @Test func fullCanvasAndProjectionAreBothRequired() {
         let empty = SphereMetadata { _ in nil }
         #expect(!ViewerPhotoMode.isCandidate(type: nil, filename: "flat.jpg", metadata: empty))
