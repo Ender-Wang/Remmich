@@ -600,10 +600,10 @@ struct TimelineAssetThumbnail: View {
                 media: media,
                 contentMode: .fit,
                 showsBackground: true,
-                backgroundOpacity: 1 - Double(progress),
+                backgroundOpacity: asset.showsGlobe ? 0 : 1 - Double(progress),
                 imageCornerRadius: DesignMetrics.compactCornerRadius * progress,
                 imageScale: TimelineThumbnailGeometry.imageScale(
-                    aspectRatio: asset.aspectRatio,
+                    aspectRatio: asset.thumbnailAspectRatio,
                     containerAspectRatio: proxy.size.width / max(1, proxy.size.height),
                     naturalAspectProgress: progress
                 ),
@@ -628,7 +628,7 @@ struct TimelineAssetThumbnail: View {
                     GeometryReader { overlayGeometry in
                         let thumbnailRect = TimelineThumbnailGeometry.renderedImageRect(
                             in: overlayGeometry.size,
-                            aspectRatio: asset.aspectRatio,
+                            aspectRatio: asset.thumbnailAspectRatio,
                             naturalAspectProgress: progress
                         )
                         TimelineAssetOverlay(
@@ -672,7 +672,7 @@ struct TimelineAssetThumbnail: View {
         .background {
             if let scopedTransitionContext {
                 ScopedAssetTransitionProbe(
-                    context: scopedTransitionContext, assetID: asset.id, aspectRatio: asset.aspectRatio,
+                    context: scopedTransitionContext, assetID: asset.id, aspectRatio: asset.thumbnailAspectRatio,
                     naturalAspectProgress: resolvedNaturalAspectProgress
                 )
                 .accessibilityHidden(true)
@@ -701,6 +701,9 @@ struct TimelineAssetThumbnail: View {
             timeStyle: .short
         )]
         values.append(asset.mediaKind == .video ? "Video" : "Photo")
+        if asset.showsGlobe {
+            values.append("360 degrees")
+        }
         if asset.isFavorite {
             values.append("Favorite")
         }
@@ -716,7 +719,7 @@ struct TimelineAssetThumbnail: View {
     nonisolated static func thumbnailDescriptor(for asset: TimelineAssetSummary, points: CGFloat, scale: CGFloat) -> MediaRequestDescriptor {
         let pixels = min(2048, max(1, Int((points * scale).rounded(.up))))
         return .init(assetID: asset.id, updatedAt: asset.thumbnailRevision, derivative: .thumbnail,
-                     targetPixels: .init(width: pixels, height: pixels))
+                     targetPixels: .init(width: pixels, height: pixels), projectsGlobe: asset.showsGlobe)
     }
 }
 

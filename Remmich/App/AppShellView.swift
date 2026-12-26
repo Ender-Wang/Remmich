@@ -841,7 +841,7 @@ struct AppShellView: View {
         {
             if photosRangeRequest == nil, photosPath.isEmpty, photosTimelineRuntime.revealForViewerReturn(asset) {
                 viewerPresentations.moveReturnSource(for: viewerID, to: photosTimelineRuntime.viewerPresentationOwnerID)
-                return { photosTimelineRuntime.dismissalTarget(assetID: asset.id, aspectRatio: asset.aspectRatio) }
+                return { photosTimelineRuntime.dismissalTarget(assetID: asset.id, aspectRatio: asset.thumbnailAspectRatio) }
             }
             try? await Task.sleep(for: .milliseconds(16))
         }

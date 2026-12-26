@@ -102,13 +102,20 @@ nonisolated struct AssetViewerOpeningAssetOverlay: View, Animatable {
     }
 }
 
+struct PhotoSphereMark: View {
+    var body: some View {
+        Image(systemName: "rotate.3d")
+            .accessibilityLabel("360° photo")
+    }
+}
+
 struct TimelineAssetBadgeOverlay: View {
     let asset: TimelineAssetSummary
     var hiddenLivePhotoBadgeAssetID: String?
 
     static func isVisible(for asset: TimelineAssetSummary) -> Bool {
         asset.livePhotoVideoID != nil
-            || asset.projectionType != nil
+            || asset.showsGlobe
     }
 
     var body: some View {
@@ -117,8 +124,10 @@ struct TimelineAssetBadgeOverlay: View {
                 Image(systemName: "livephoto")
                     .opacity(hiddenLivePhotoBadgeAssetID == asset.id ? 0 : 1)
             }
-            if asset.projectionType != nil {
-                Image(systemName: "view.360")
+            if asset.showsGlobe {
+                PhotoSphereMark()
+                    .shadow(color: .black.opacity(0.7), radius: 1)
+                    .opacity(hiddenLivePhotoBadgeAssetID == asset.id ? 0 : 1)
             }
         }
         .font(.caption2.weight(.semibold))

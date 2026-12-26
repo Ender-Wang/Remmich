@@ -502,7 +502,8 @@ actor ImmichTimelineRepository: TimelineReading, VideoReading, AssetDetailReadin
                 city: detail.city,
                 state: detail.state,
                 country: detail.country,
-                stackID: detail.stackID
+                stackID: detail.stackID,
+                projectionType: detail.projectionType
             )
         } catch {
             try requireCurrent(requestGeneration)

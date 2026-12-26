@@ -1441,7 +1441,7 @@ struct PhotosView: View {
         if let scope = navigationPath.last {
             return scopedAssetTransitions.target(assetID: asset.id, scope: .range(scope))
         }
-        return semanticRuntime.dismissalTarget(assetID: asset.id, aspectRatio: asset.aspectRatio)
+        return semanticRuntime.dismissalTarget(assetID: asset.id, aspectRatio: asset.thumbnailAspectRatio)
     }
 
     private func dismissPreview() {
@@ -1710,7 +1710,7 @@ struct PhotosView: View {
             dismissalTarget: { assetID in
                 viewerDismissalTargetFrame(
                     for: assetID,
-                    aspectRatio: route.selectedAsset.aspectRatio,
+                    aspectRatio: (route.initialAssets.first { $0.id == assetID } ?? route.selectedAsset).thumbnailAspectRatio,
                     route: route
                 )
             }

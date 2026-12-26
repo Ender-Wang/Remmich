@@ -1899,7 +1899,8 @@ final class TimelineSemanticCollectionController: UIViewController, UICollection
         let side = thumbnailDescriptor(asset: asset, frame: frame, scale: .square).targetPixels?.width ?? 1
         for pixels in [side, 900] {
             let descriptor = MediaRequestDescriptor(assetID: asset.id, updatedAt: asset.thumbnailRevision,
-                                                    derivative: .thumbnail, targetPixels: .init(width: pixels, height: pixels))
+                                                    derivative: .thumbnail, targetPixels: .init(width: pixels, height: pixels),
+                                                    projectsGlobe: asset.showsGlobe && pixels == side)
             if let request = media.imageRequest(for: descriptor), let image = media.pipeline?.cache.cachedImage(for: request, caches: [.memory])?.image {
                 return image
             }
@@ -1949,7 +1950,7 @@ final class TimelineSemanticCollectionController: UIViewController, UICollection
 
     private func imageRect(item: TimelineSemanticProjection.Item, scale: TimelineSemanticScale, asset: TimelineAssetSummary) -> CGRect {
         guard scale == .natural else { return item.frame }
-        return TimelineThumbnailGeometry.renderedImageRect(in: item.frame.size, aspectRatio: asset.aspectRatio, naturalAspectProgress: 1)
+        return TimelineThumbnailGeometry.renderedImageRect(in: item.frame.size, aspectRatio: asset.thumbnailAspectRatio, naturalAspectProgress: 1)
             .offsetBy(dx: item.frame.minX, dy: item.frame.minY)
     }
 
@@ -2772,7 +2773,7 @@ final class TimelineSemanticCollectionController: UIViewController, UICollection
     private func thumbnailDescriptor(asset: TimelineAssetSummary, frame: CGRect, scale: TimelineSemanticScale) -> MediaRequestDescriptor {
         let side = scale.isAssets ? min(2048, max(1, Int((thumbnailSide(in: frame) * traitCollection.displayScale).rounded(.up)))) : 900
         return MediaRequestDescriptor(assetID: asset.id, updatedAt: asset.thumbnailRevision, derivative: .thumbnail,
-                                      targetPixels: .init(width: side, height: side))
+                                      targetPixels: .init(width: side, height: side), projectsGlobe: scale.isAssets && asset.showsGlobe)
     }
 
     private func scheduleViewportPublication() {
@@ -2854,7 +2855,7 @@ final class TimelineSemanticCollectionController: UIViewController, UICollection
     func openingSource(for asset: TimelineAssetSummary) -> (target: AssetViewerDismissalTarget, image: UIImage?)? {
         guard gesture == nil, animator == nil, scale.isAssets, let projection,
               let index = projection.items.firstIndex(where: { !$0.isHeader && $0.id == asset.id }),
-              let target = dismissalTarget(assetID: asset.id, aspectRatio: asset.aspectRatio),
+              let target = dismissalTarget(assetID: asset.id, aspectRatio: asset.thumbnailAspectRatio),
               let cell = collection.cellForItem(at: IndexPath(item: index, section: 0)) as? TimelineSemanticCollectionCell,
               cell.nodeID == asset.id, cell.coverAssetID == asset.id, !cell.isHidden
         else { return nil }
@@ -2878,7 +2879,7 @@ final class TimelineSemanticCollectionController: UIViewController, UICollection
             install(makeProjection(scale: scale, focus: index), focusing: index,
                     viewportY: collection.bounds.height / 2, latest: false)
         }
-        return dismissalTarget(assetID: asset.id, aspectRatio: asset.aspectRatio) != nil
+        return dismissalTarget(assetID: asset.id, aspectRatio: asset.thumbnailAspectRatio) != nil
     }
 
     func dismissalTarget(assetID: String, aspectRatio: Double) -> AssetViewerDismissalTarget? {

@@ -398,7 +398,7 @@ struct TimelineAssetPreview: View {
         if let image = session.previewImage {
             return .init(namespace: namespace, asset: session.asset, tier: session.previewTier, image: image, detail: nil)
         }
-        if let image = session.image {
+        if !session.asset.showsGlobe, let image = session.image {
             return .init(namespace: namespace, asset: session.asset, tier: .thumbnail, image: image, detail: nil)
         }
         return nil

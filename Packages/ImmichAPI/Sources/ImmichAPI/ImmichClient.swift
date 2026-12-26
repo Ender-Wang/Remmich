@@ -451,7 +451,8 @@ public actor ImmichClient {
                 city: exif?.city,
                 state: exif?.state,
                 country: exif?.country,
-                stackID: response.stack?.value1.id
+                stackID: response.stack?.value1.id,
+                projectionType: exif?.projectionType
             )
         } catch {
             throw Self.map(error)
@@ -866,7 +867,7 @@ public actor ImmichClient {
                                    stack: stack ?? asset.stack.map {
                                        .init(id: $0.value1.id, assetCount: $0.value1.assetCount, primaryAssetID: $0.value1.primaryAssetId)
                                    },
-                                   projectionType: nil, thumbhash: asset.thumbhash,
+                                   projectionType: asset.exifInfo?.projectionType, thumbhash: asset.thumbhash,
                                    city: asset.exifInfo?.city, country: asset.exifInfo?.country,
                                    latitude: asset.exifInfo?.latitude, longitude: asset.exifInfo?.longitude,
                                    thumbnailRevision: thumbnailRevision(createdAt: asset.createdAt, fileCreatedAt: asset.fileCreatedAt))

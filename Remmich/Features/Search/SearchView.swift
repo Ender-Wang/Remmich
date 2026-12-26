@@ -1175,7 +1175,7 @@ struct SearchView: View {
                 returningTimelineThumbnailChanged: { viewerPresentations.setHiddenSource($0, for: id) },
                 dismissalTarget: { id in
                     if scope == .search, let asset = assets.first(where: { $0.id == id }) {
-                        return resultTimeline.dismissalTarget(assetID: id, aspectRatio: asset.aspectRatio)
+                        return resultTimeline.dismissalTarget(assetID: id, aspectRatio: asset.thumbnailAspectRatio)
                     }
                     return transitions.target(assetID: id, scope: scope)
                 }

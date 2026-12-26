@@ -127,6 +127,7 @@ public struct ImmichVideoPage: Hashable, Sendable {
 }
 
 public struct ImmichAssetDetail: Hashable, Sendable {
+    public let projectionType: String?
     public let id: String
     public let capturedAt: Date
     public let originalFileName: String
@@ -170,7 +171,8 @@ public struct ImmichAssetDetail: Hashable, Sendable {
         city: String?,
         state: String?,
         country: String?,
-        stackID: String? = nil
+        stackID: String? = nil,
+        projectionType: String? = nil
     ) {
         self.id = id
         self.capturedAt = capturedAt
@@ -193,6 +195,7 @@ public struct ImmichAssetDetail: Hashable, Sendable {
         self.state = state
         self.country = country
         self.stackID = stackID
+        self.projectionType = projectionType
     }
 }
 

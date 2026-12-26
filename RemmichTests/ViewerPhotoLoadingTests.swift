@@ -126,7 +126,8 @@ private struct PhotoLoadingView: View {
 
     var body: some View {
         ZoomableStillImageView(
-            asset: asset, media: media, isSelected: state.selected, sourceImage: thumbnail,
+            asset: asset, media: media, isSelected: state.selected, photoMode: .constant(.init()),
+            photoDetail: nil, showingInfo: false, settled: true, allowsSphere: true, sourceImage: thumbnail,
             targetPixels: .init(width: 20, height: 20), fitRect: CGRect(x: 0, y: 0, width: 200, height: 150),
             animatesFitChanges: false, showsBackground: false, reportsRenderedImageMetadata: true,
             fullResolutionRequestID: state.requestID, renderedImageMetadataChanged: { state.metadata.append($0) },

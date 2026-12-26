@@ -23,6 +23,7 @@ nonisolated struct MediaRequestDescriptor: Hashable, Sendable {
     let updatedAt: Date
     let derivative: MediaDerivative
     let targetPixels: MediaPixelSize?
+    var projectsGlobe = false
 
     func cacheKey(in scope: MediaAccountScope) -> String {
         let size = targetPixels.map { "\($0.width)x\($0.height)" } ?? "source"

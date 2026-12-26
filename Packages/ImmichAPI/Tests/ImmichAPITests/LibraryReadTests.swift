@@ -81,6 +81,20 @@ struct LibraryReadTests {
         #expect(try await client.folderAssets(path: "/photos/Trip_%").map(\.id) == ["exact"])
     }
 
+    @Test func sphericalPhotoProjectionSurvivesDetailAndFolderReads() async throws {
+        let asset = Self.assetJSON(id: "sphere", path: "/photos/pano.jpg")
+        let json = String(asset.dropLast()) + #","width":4000,"height":2000,"exifInfo":{"projectionType":"EQUIRECTANGULAR"}}"#
+        let client = try Self.client { _, operation in
+            if operation == "getAssetInfo" { return json }
+            #expect(operation == "getAssetsByOriginalPath")
+            return "[" + json + "]"
+        }
+        let detail = try await client.assetInfo(id: "sphere")
+        let folder = try await client.folderAssets(path: "/photos")
+        #expect(detail.projectionType == "EQUIRECTANGULAR")
+        #expect(folder.first?.projectionType == "EQUIRECTANGULAR")
+    }
+
     @Test func stackLookupUsesAssetDetailsAndReadsMembersWithoutMutation() async throws {
         let stack = #"{"id":"stack-1","assetCount":2,"primaryAssetId":"cover"}"#
         let cover = Self.assetJSON(id: "cover", path: "/photos/cover.jpg")

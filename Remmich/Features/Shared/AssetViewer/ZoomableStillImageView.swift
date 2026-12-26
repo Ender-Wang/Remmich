@@ -8,6 +8,12 @@ struct ZoomableStillImageView: View {
     let asset: TimelineAssetSummary
     let media: MediaLibraryController
     let isSelected: Bool
+    @Binding var photoMode: ViewerPhotoMode
+    let photoDetail: AssetDetail?
+    let showingInfo: Bool
+    let settled: Bool
+    let allowsSphere: Bool
+    let globePlaceholder: UIImage?
     let targetPixels: MediaPixelSize
     let fitRect: CGRect
     let animatesFitChanges: Bool
@@ -32,6 +38,11 @@ struct ZoomableStillImageView: View {
         asset: TimelineAssetSummary,
         media: MediaLibraryController,
         isSelected: Bool,
+        photoMode: Binding<ViewerPhotoMode>,
+        photoDetail: AssetDetail?,
+        showingInfo: Bool,
+        settled: Bool,
+        allowsSphere: Bool,
         sourceImage: UIImage? = nil,
         targetPixels: MediaPixelSize,
         fitRect: CGRect,
@@ -49,6 +60,12 @@ struct ZoomableStillImageView: View {
         self.asset = asset
         self.media = media
         self.isSelected = isSelected
+        _photoMode = photoMode
+        self.photoDetail = photoDetail
+        self.showingInfo = showingInfo
+        self.settled = settled
+        self.allowsSphere = allowsSphere
+        globePlaceholder = asset.showsGlobe ? sourceImage : nil
         self.targetPixels = targetPixels
         self.fitRect = fitRect
         self.animatesFitChanges = animatesFitChanges
@@ -66,32 +83,71 @@ struct ZoomableStillImageView: View {
             for: asset,
             targetPixels: targetPixels
         )
-        _image = State(initialValue: cachedPreview?.image ?? sourceImage)
+        let flatSource = asset.showsGlobe ? media.cachedGlobeSource(for: asset) : sourceImage
+        _image = State(initialValue: cachedPreview?.image ?? flatSource)
         _loadedTargetPixels = State(initialValue: cachedPreview?.isFinal == true ? targetPixels : nil)
-        _renderedSource = State(initialValue: cachedPreview != nil ? .preview : (sourceImage == nil ? nil : .thumbnail))
+        _renderedSource = State(initialValue: cachedPreview != nil ? .preview : (flatSource == nil ? nil : .thumbnail))
+    }
+
+    private var showingGlobe: Bool {
+        // The globe belongs to the return flight only. Opening uses the camera.
+        globePlaceholder != nil && !allowsSphere && !showsBackground
+    }
+
+    private var canProject: Bool {
+        guard let bitmap = image?.cgImage else { return false }
+        return SphereMetadata.matchesCanvas(width: bitmap.width, height: bitmap.height)
     }
 
     var body: some View {
+        let projects = isSelected && allowsSphere && canProject
+        let waiting = projects && photoMode.waitsForSphere(tagged: asset.showsGlobe, zoomed: isZoomed)
+        let hidesFlat = showingGlobe || waiting || (projects && photoMode.sphere == .active)
         ZStack {
             Color(uiColor: .systemBackground)
                 .opacity(showsBackground ? 1 : 0)
 
             if let image {
                 zoomableImage(image)
+                    .opacity(hidesFlat ? 0 : 1)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: photoMode.sphere)
+                    .allowsHitTesting(!hidesFlat)
+                    .accessibilityHidden(hidesFlat)
+                if projects {
+                    SpherePhoto(image: image, type: photoDetail?.projectionType ?? asset.projectionType,
+                                filename: photoDetail?.originalFileName, pipeline: media.pipeline,
+                                request: sphereImageRequest, settled: settled, zoomed: isZoomed,
+                                showingInfo: showingInfo,
+                                toggleChrome: toggleChrome, mode: $photoMode)
+                        .frame(width: fitRect.width, height: fitRect.height)
+                        .position(x: fitRect.midX, y: fitRect.midY)
+                }
             }
 
-            if image == nil {
+            if image == nil || waiting, !showingGlobe {
                 if failed {
                     ContentUnavailableView(
                         "Unable to Load Photo",
                         systemImage: "photo.badge.exclamationmark"
                     )
                     .foregroundStyle(.secondary)
-                } else {
+                } else if !asset.showsGlobe || showsBackground {
                     ProgressView()
                         .tint(.primary)
                 }
             }
+            if let globePlaceholder, showingGlobe {
+                Image(uiImage: globePlaceholder)
+                    .resizable().scaledToFit()
+                    .frame(width: fitRect.width, height: fitRect.height)
+                    .position(x: fitRect.midX, y: fitRect.midY)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: showingGlobe)
+        .onChange(of: canProject) { _, valid in
+            if !valid, isSelected { photoMode.sphere = .waiting }
         }
         .task(id: loadID) {
             await loadDisplayImage()
@@ -106,6 +162,17 @@ struct ZoomableStillImageView: View {
 
     private var loadID: String {
         "\(asset.id)|\(targetPixels.width)x\(targetPixels.height)|\(isSelected)|\(reportsRenderedImageMetadata)|\(fullResolutionRequestID ?? 0)"
+    }
+
+    private var sphereImageRequest: ImageRequest? {
+        switch renderedSource {
+        case .original:
+            media.imageRequest(for: MediaLibraryController.viewerOriginalDescriptor(for: asset))
+        case .preview:
+            media.imageRequest(for: MediaLibraryController.viewerPreviewDescriptor(for: asset, targetPixels: targetPixels))
+        default:
+            nil
+        }
     }
 
     private func loadDisplayImage() async {
@@ -187,8 +254,8 @@ struct ZoomableStillImageView: View {
             let response = try await pipeline.imageTask(with: request).response
             guard !Task.isCancelled else { return }
             image = response.image
-            await Task.yield()
             renderedSource = .preview
+            await Task.yield()
             loadedTargetPixels = targetPixels
             loadedFileSizeBytes = nil
             if let expectedLength = response.urlResponse?.expectedContentLength,

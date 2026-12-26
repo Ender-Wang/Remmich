@@ -126,7 +126,8 @@ struct ScopedAssetTransitionTests {
             context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
         }
         let viewer = ZoomableStillImageView(
-            asset: sourceAsset(), media: MediaLibraryController(), isSelected: true, sourceImage: source,
+            asset: sourceAsset(), media: MediaLibraryController(), isSelected: true, photoMode: .constant(.init()),
+            photoDetail: nil, showingInfo: false, settled: false, allowsSphere: true, sourceImage: source,
             targetPixels: .init(width: 400, height: 400), fitRect: CGRect(x: 0, y: 0, width: 200, height: 200),
             animatesFitChanges: false, showsBackground: false, reportsRenderedImageMetadata: true,
             fullResolutionRequestID: nil, renderedImageMetadataChanged: { _ in }, fullResolutionLoadFailed: { _ in },

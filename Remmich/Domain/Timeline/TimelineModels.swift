@@ -197,6 +197,15 @@ nonisolated struct TimelineAssetSummary: Codable, Hashable, Identifiable, Sendab
     var usesUploadDate: Bool? = nil
     var place: TimelinePlace? = nil
 
+    var showsGlobe: Bool {
+        mediaKind == .image && projectionType?.uppercased() == "EQUIRECTANGULAR"
+            && abs(aspectRatio - 2) <= 0.01
+    }
+
+    var thumbnailAspectRatio: Double {
+        showsGlobe ? 1 : aspectRatio
+    }
+
     /// Immich's capture-local wall clock encoded on a UTC calendar. The
     /// supplied offset belongs to this capture, including its DST state.
     var captureLocalDate: Date {
@@ -255,6 +264,7 @@ nonisolated struct AssetDetail: Hashable, Identifiable, Sendable {
     let country: String?
     var cachedPlace: PlaceLocation?
     var stackID: String?
+    var projectionType: String?
 
     static func hasCameraMetadata(make: String?, model: String?) -> Bool {
         [make, model].contains { $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }

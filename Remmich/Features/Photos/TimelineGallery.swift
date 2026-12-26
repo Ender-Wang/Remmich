@@ -23,7 +23,7 @@ nonisolated struct TimelineGallery {
     }
 
     private static func ratio(_ asset: TimelineAssetSummary) -> CGFloat {
-        let value = asset.aspectRatio
+        let value = asset.thumbnailAspectRatio
         return value.isFinite && value > 0 ? CGFloat(value) : 1
     }
 

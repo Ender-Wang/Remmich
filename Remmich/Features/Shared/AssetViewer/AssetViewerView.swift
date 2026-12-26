@@ -52,6 +52,7 @@ struct AssetViewerView: View {
     @State private var session: AssetViewerSession
     @State private var mediaViewerID = UUID()
     @State private var zoomedAssetID: String?
+    @State private var photoMode = ViewerPhotoMode()
     @State private var chromeVisible = true
     @State private var stackMembersByAssetID: [String: [TimelineAssetSummary]] = [:]
     @State private var keepChromeHiddenForStackSelection = false
@@ -294,6 +295,8 @@ struct AssetViewerView: View {
                 // the cover. Return geometry is still measured at dismissal.
                 let openingTarget = openingIsActive
                     ? (openingReturnTarget ?? sourceTarget ?? dismissalTarget(route.selectedAsset.id)) : nil
+                let opensSphere = openingIsActive && !isDismissing && !isDismissalInteractionActive
+                    && !isMemoryViewer && route.selectedAsset.showsGlobe
                 let openingTransform = openingTarget.map { target in
                     AssetViewerDismissalGeometry.landingTransform(
                         imageRect: dismissalImageRect,
@@ -303,12 +306,12 @@ struct AssetViewerView: View {
                         ),
                         viewportSize: fullGeometry.size,
                         anchor: .center,
-                        fillsTarget: target.fillsFrame
+                        fillsTarget: target.fillsFrame || opensSphere
                     )
                 }
                 let isOpening = openingTransform != nil && (!isDismissing || returnsThroughOpening)
                 let openingRemainder = isOpening ? 1 - openingProgress : 0
-                let openingClipTarget = isOpening && openingTarget?.fillsFrame == true
+                let openingClipTarget = isOpening && (openingTarget?.fillsFrame == true || opensSphere)
                     ? openingTarget?.imageFrame.offsetBy(
                         dx: -fullFrame.minX,
                         dy: -fullFrame.minY
@@ -647,6 +650,7 @@ struct AssetViewerView: View {
             await preloadCachedAssetDetails(pagerWindowAssets.map(\.id))
         }
         .onChange(of: session.selectedAssetID) { _, newAssetID in
+            photoMode = ViewerPhotoMode()
             timelineLocationTask?.cancel()
             interactiveMapFrame = nil
             infoScrollDismissalBlocked = false
@@ -787,6 +791,7 @@ struct AssetViewerView: View {
             .scrollPosition(id: $pagerPosition)
             .scrollDisabled(
                 !session.allowsHorizontalPaging
+                    || viewingSphere
                     || zoomedAssetID == session.selectedAssetID
                     || isDismissalInteractionActive || openingIsActive
                     || viewerDragAxis == .vertical
@@ -1057,6 +1062,12 @@ struct AssetViewerView: View {
                 media: media,
                 sourceImage: asset.id == route.selectedAsset.id ? sourceImage : nil,
                 isSelected: asset.id == session.selectedAssetID,
+                photoMode: photoModeBinding(for: asset.id),
+                photoDetail: asset.id == session.selectedAssetID ? selectedAssetDetail : nil,
+                showingInfo: showsInfo,
+                settled: (!openingIsActive || asset.showsGlobe) && pagerPhase == .idle && !isDismissing && !isDismissalInteractionActive
+                    && !verticalDragIsActive && !showsInfo && !isMemoryViewer,
+                allowsSphere: !isMemoryViewer && !isDismissing && !isDismissalInteractionActive,
                 mediaRect: mediaRect,
                 pageSize: requestSize,
                 animatesFitChanges: animatesFitChanges,
@@ -1108,6 +1119,7 @@ struct AssetViewerView: View {
                 zoomChanged: { isZoomed in
                     guard asset.id == session.selectedAssetID else { return }
                     zoomedAssetID = isZoomed ? asset.id : nil
+                    if isZoomed { photoMode.interacted = true }
                     if isZoomed {
                         pauseMemoryAutoRotation()
                     } else {
@@ -1270,6 +1282,12 @@ struct AssetViewerView: View {
         for asset: TimelineAssetSummary,
         in mediaRect: CGRect
     ) -> CGRect {
+        if asset.showsGlobe, asset.id == route.selectedAsset.id {
+            if sourceImage != nil, isDismissalInteractionActive || isDismissing {
+                return AssetViewerMediaGeometry.renderedPixelRect(pixelSize: CGSize(width: 1, height: 1), in: mediaRect)
+            }
+            if openingIsActive, !isMemoryViewer { return mediaRect }
+        }
         let pixelSize = renderedImageMetadataByAssetID[asset.id].map {
             CGSize(width: CGFloat($0.pixelSize.width), height: CGFloat($0.pixelSize.height))
         } ?? CGSize(width: max(0.01, CGFloat(asset.aspectRatio)), height: 1)
@@ -1342,9 +1360,13 @@ struct AssetViewerView: View {
                             if selectedAssetSupportsLivePhoto {
                                 livePhotoSoundButton
                                     .transition(.opacity)
+                            } else if photoMode.sphereReady, zoomedAssetID == nil {
+                                sphereButton
+                                    .transition(.opacity)
                             }
                         }
                         .frame(width: controlHitSize, height: controlHitSize)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: photoMode.sphereReady && zoomedAssetID == nil)
                         .animation(
                             reduceMotion ? nil : .easeInOut(duration: 0.2),
                             value: selectedAssetSupportsLivePhoto
@@ -1773,6 +1795,39 @@ struct AssetViewerView: View {
         .accessibilityIdentifier("asset-viewer-live-photo-indicator")
     }
 
+    private var sphereButton: some View {
+        let active = photoMode.sphere == .active
+        return Button {
+            photoMode.sphere = active ? .flat : .active
+        } label: {
+            PhotoSphereMark()
+                .font(.system(size: 22, weight: .semibold))
+                .opacity(active ? 1 : 0.5)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: active)
+                .frame(width: controlHitSize, height: controlHitSize)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular, in: Circle())
+        .accessibilityLabel("360° photo")
+        .accessibilityValue(active ? "Interactive" : "Flat")
+        .accessibilityHint(active ? "Show the flat photo." : "Look around the photo.")
+        .accessibilityIdentifier("asset-viewer-sphere-indicator")
+    }
+
+    private var viewingSphere: Bool {
+        photoMode.sphere == .active && !showsInfo
+    }
+
+    private func photoModeBinding(for id: String) -> Binding<ViewerPhotoMode> {
+        Binding(get: {
+            session.selectedAssetID == id ? photoMode : ViewerPhotoMode()
+        }, set: { next in
+            guard session.selectedAssetID == id else { return }
+            photoMode = next
+        })
+    }
+
     private var selectedAssetDetail: AssetDetail? {
         guard case let .loaded(detail)? = detailStates[session.selectedAssetID] else {
             return nil
@@ -1899,7 +1954,7 @@ struct AssetViewerView: View {
         if let current = displayedShareImage, current.assetID == asset.id, current.revision == asset.thumbnailRevision {
             return .init(namespace: namespace, asset: asset, tier: current.tier, image: current.image, detail: selectedAssetDetail)
         }
-        if asset.id == route.selectedAsset.id, let sourceImage {
+        if !asset.showsGlobe, asset.id == route.selectedAsset.id, let sourceImage {
             return .init(namespace: namespace, asset: asset, tier: .thumbnail, image: sourceImage, detail: selectedAssetDetail)
         }
         return nil
@@ -1980,7 +2035,7 @@ struct AssetViewerView: View {
         DragGesture(minimumDistance: 16)
             .updating($verticalDragIsActive) { _, active, _ in active = true }
             .onChanged { value in
-                guard !isDismissing, interactiveMapFrame?.offsetBy(dx: -viewportOrigin.x, dy: -viewportOrigin.y).contains(value.startLocation) != true else { return }
+                guard !viewingSphere, !isDismissing, interactiveMapFrame?.offsetBy(dx: -viewportOrigin.x, dy: -viewportOrigin.y).contains(value.startLocation) != true else { return }
                 viewerDragAxis = AssetViewerDragAxis.resolve(value.translation, lockedAxis: viewerDragAxis)
                 guard viewerDragAxis == .vertical else { return }
                 if openingIsActive, !isMemoryViewer {
@@ -2138,7 +2193,7 @@ struct AssetViewerView: View {
             .onEnded { value in
                 let axis = viewerDragAxis ?? AssetViewerDragAxis.resolve(value.translation)
                 defer { viewerDragAxis = nil }
-                guard !isDismissing else { return }
+                guard !viewingSphere, !isDismissing else { return }
                 guard interactiveMapFrame?.offsetBy(dx: -viewportOrigin.x, dy: -viewportOrigin.y).contains(value.startLocation) != true else {
                     verticalDragRoute = nil
                     return
@@ -3016,6 +3071,7 @@ struct AssetViewerView: View {
 
     private func mediaTapped() {
         guard !isMemoryViewer else { return }
+        photoMode.interacted = true
         if showsInfo {
             setInfoVisible(false)
         } else {
@@ -4157,6 +4213,11 @@ private struct AssetViewerFitPage: View {
     let media: MediaLibraryController
     let sourceImage: UIImage?
     let isSelected: Bool
+    @Binding var photoMode: ViewerPhotoMode
+    let photoDetail: AssetDetail?
+    let showingInfo: Bool
+    let settled: Bool
+    let allowsSphere: Bool
     let mediaRect: CGRect
     let pageSize: CGSize
     let animatesFitChanges: Bool
@@ -4208,6 +4269,11 @@ private struct AssetViewerFitPage: View {
                     asset: asset,
                     media: media,
                     isSelected: isSelected,
+                    photoMode: $photoMode,
+                    photoDetail: photoDetail,
+                    showingInfo: showingInfo,
+                    settled: settled,
+                    allowsSphere: allowsSphere,
                     sourceImage: sourceImage,
                     targetPixels: targetPixels,
                     fitRect: mediaRect,
@@ -4262,10 +4328,12 @@ struct AssetViewerFilmstrip: View {
                                         targetPixels: .init(
                                             width: Int(44 * displayScale),
                                             height: Int(44 * displayScale)
-                                        )
+                                        ),
+                                        projectsGlobe: asset.showsGlobe
                                     ),
                                     media: media,
-                                    contentMode: .fill
+                                    contentMode: asset.showsGlobe ? .fit : .fill,
+                                    showsBackground: !asset.showsGlobe
                                 )
                                 .frame(width: 40, height: 44)
                                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))

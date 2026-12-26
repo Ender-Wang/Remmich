@@ -207,6 +207,30 @@ final class MediaLibraryController {
         priority: ImageRequest.Priority = .normal,
         useSavedPhotos: Bool = true
     ) -> ImageRequest? {
+        guard descriptor.projectsGlobe, descriptor.derivative == .thumbnail else {
+            return sourceImageRequest(for: descriptor, priority: priority, useSavedPhotos: useSavedPhotos)
+        }
+        // Only the decoded display image is projected. Export and offline storage
+        // share the unmodified bytes and request identity with ordinary thumbnails.
+        var source = descriptor
+        source.projectsGlobe = false
+        guard let scope, var request = sourceImageRequest(for: source, priority: priority, useSavedPhotos: useSavedPhotos) else { return nil }
+        let key = GlobeProcessor.sourceKey(assetID: source.assetID, revision: source.updatedAt, scope: scope)
+        request.processors.append(GlobeProcessor(cache: pipeline?.configuration.imageCache, sourceKey: key))
+        return request
+    }
+
+    func cachedGlobeSource(for asset: TimelineAssetSummary) -> UIImage? {
+        guard let scope, let cache = pipeline?.configuration.imageCache else { return nil }
+        let key = GlobeProcessor.sourceKey(assetID: asset.id, revision: asset.thumbnailRevision, scope: scope)
+        return cache[key]?.image
+    }
+
+    private func sourceImageRequest(
+        for descriptor: MediaRequestDescriptor,
+        priority: ImageRequest.Priority,
+        useSavedPhotos: Bool
+    ) -> ImageRequest? {
         if let savedPhotosLibrary {
             guard let item = savedPhotosLibrary.item(timelineID: descriptor.assetID), let scope else { return nil }
             let id = descriptor.cacheKey(in: scope)
@@ -784,7 +808,8 @@ final class MediaLibraryController {
         activeResidencyPreloadGeneration = preloadGeneration
 
         let work = Self.preloadAssets(in: plan).compactMap { asset -> (MediaRequestDescriptor, ImageRequest)? in
-            let descriptor = Self.thumbnailDescriptor(for: asset, targetPixels: targetPixels)
+            var descriptor = Self.thumbnailDescriptor(for: asset, targetPixels: targetPixels)
+            descriptor.projectsGlobe = asset.showsGlobe
             guard let request = imageRequest(for: descriptor, priority: .low) else { return nil }
             return (descriptor, request)
         }
