@@ -18,7 +18,8 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     env:
-      IPHONE_DESTINATION: platform=iOS Simulator,name=iPhone 17e,OS=27.0
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONE_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
       DERIVED_DATA_PATH: ${{ github.workspace }}/.ci/DerivedData
 
     steps:

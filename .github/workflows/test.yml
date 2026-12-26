@@ -19,7 +19,8 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 120
     env:
-      IPHONE_DESTINATION: platform=iOS Simulator,name=iPhone 17e,OS=27.0
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      IPHONE_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
 
     steps:
       - name: Require a successful build
@@ -73,14 +74,13 @@ jobs:
       - name: Test Immich API package
         run: swift test --jobs 2 --package-path Packages/ImmichAPI
 
-      - name: Boot iPhone simulator
-        run: |
-          xcrun simctl boot "iPhone 17e" || true
-          xcrun simctl bootstatus "iPhone 17e" -b
-
+      # Let Xcode boot the exact destination. Multiple runtimes have an iPhone 17.
       - name: Test app logic
+        timeout-minutes: 40
         run: |
           set -o pipefail
+          xcodebuild -version
+          echo "Testing on $IPHONE_DESTINATION"
           xcodebuild test-without-building \
             -xctestrun "$XCTESTRUN_PATH" \
             -destination "$IPHONE_DESTINATION" \
