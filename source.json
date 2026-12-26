@@ -80,6 +80,15 @@
       ],
       "versions": [
         {
+          "version": "1.1.0",
+          "buildVersion": "10",
+          "date": "2026-12-26T14:42:28Z",
+          "localizedDescription": "**Your read-only Immich library, native on iPhone and iPad.**\n\nPan across a skyline, look around a 360° photo, or check how much space a video will take before saving it to Apple Photos.\n\n### ✨ Highlights\n\n#### 🏞️ Wide panoramas\n\n- ↔️ **Fill Height** brings a wide photo up to the height of the screen. Drag from one end to the other without accidentally paging to the next photo.\n- 🔄 **Rotate your device** and the part you were looking at stays in view. Tap **Fit** to see the whole panorama and swipe to the next photo.\n\n#### 🌐 Interactive 360° photos\n\n- 🌍 **Globe thumbnails** make 360° photos easy to spot in the timeline and filmstrip. Tap a globe to open the interactive view and return to the same thumbnail when you close it.\n- 🤏 **Look around** by dragging, pinch to zoom, and double-tap to reset your view. Tap the 360° icon to switch between interactive and flat views.\n- 🔊 **VoiceOver** provides actions to look left, right, up, or down and reset the view.\n\n#### 📥 Save to Photos\n\n- 🖼️ **Photos** show separate file sizes for Thumbnail, Preview, Full, and Original.\n- 🎬 **Videos** let you compare the size of the Playback copy with the Original before saving.\n- 🎞️ **Live Photos** show one combined size when the sizes of both the still photo and motion clip are known.\n",
+          "downloadURL": "https://github.com/Ender-Wang/Remmich/releases/download/v1.1.0/Remmich-v1.1.0-unsigned.ipa",
+          "size": 26112721,
+          "minOSVersion": "26.6"
+        },
+        {
           "version": "1.0.0",
           "buildVersion": "9",
           "date": "2026-12-24T17:06:24Z",
