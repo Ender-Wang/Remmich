@@ -172,11 +172,11 @@ struct AssetLocationTests {
         let coordinate = try #require(PlaceCoordinate(latitude: 31.32607, longitude: 121.54968))
         let endpoint = try MapsPlacesPreferences.endpointURL("https://nas.example/photon")
         let general = PhotonPlaceClient.request(coordinate, endpoint: endpoint, language: .english)
-        let context = PhotonPlaceClient.request(coordinate, endpoint: endpoint, language: .local, parksOnly: true)
+        let context = PhotonPlaceClient.request(coordinate, endpoint: endpoint, language: .local, filter: .parks)
         let contextURL = try #require(context.url)
         let items = try #require(URLComponents(url: contextURL, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(items.first { $0.name == "osm_tag" }?.value == "leisure:park")
-        #expect(Set(items.filter { $0.name == "osm_tag" }.compactMap(\.value)) == ["leisure:park", "leisure:garden", "leisure:nature_reserve"])
+        #expect(Set(items.filter { $0.name == "osm_tag" }.compactMap(\.value)) == ["leisure:park", "leisure:garden", "leisure:nature_reserve", "boundary:national_park"])
         #expect(items.first { $0.name == "limit" }?.value == "10")
         #expect(items.first { $0.name == "lat" }?.value == "31.32607")
         #expect(items.first { $0.name == "lang" }?.value == "default")
@@ -654,6 +654,40 @@ struct AssetLocationTests {
         #expect(locations.cacheRun.lastSyncedAt != nil)
         try await fixture.seed(scope: account, id: "new", longitude: 122)
         #expect(await locations.idleCacheRevision() == nil)
+    }
+
+    @Test @MainActor func placeOnlyRebuildRechecksPreviouslyResolvedCoordinates() async throws {
+        let fixture = try PlaceCacheFixture()
+        defer { fixture.cleanup() }
+        let session = SavedSessionRegistryTests.session("place-only-rebuild")
+        let account = MediaAccountScope(session: session)
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        try await fixture.seed(scope: account)
+        try await fixture.seed(scope: account, id: "shared")
+        let client = LocationTestClient()
+        let locations = AssetLocationStore(defaults: defaults, client: client, store: fixture.store)
+        locations.configure(scope: account)
+        try locations.save(.init(endpoint: "https://places.example"))
+        let controller = LibraryIndexController(source: EmptyPlaceTimeline(), store: fixture.store,
+                                                locations: locations, cacheRootURL: fixture.directory.appending(path: "images"),
+                                                resourceConditions: { .init(lowPowerMode: false, thermalState: .nominal) }, preferences: defaults)
+        defer { controller.clearSession() }
+        try await controller.restoreBackgroundState(session: session)
+        await locations.refreshCachedPlaces(retryFailed: false) { true }
+        #expect(locations.progress.resolved == 2)
+        #expect(await client.calls == [.english])
+        let before = controller.thumbnailWarmingStatus
+        controller.syncPlaceCache(rebuild: true)
+        for _ in 0 ..< 200 {
+            if !controller.placesAreRunning {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!controller.placesAreRunning)
+        #expect(locations.progress.resolved == 2)
+        #expect(await client.calls == [.english, .english])
+        #expect(controller.thumbnailWarmingStatus == before)
     }
 
     @Test @MainActor func independentControlsDoNotResumeOrPauseTheOtherCache() async throws {

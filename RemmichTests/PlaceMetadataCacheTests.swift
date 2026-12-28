@@ -381,6 +381,33 @@ struct PlaceMetadataCacheTests {
         #expect(try await f.store.pendingPlaces(scope: scope, retryFailed: false, now: .now).count == 1)
     }
 
+    @Test func rebuildKeepsTheLastSuccessAcrossPartialAndEmptyResultsUntilReplaced() async throws {
+        let f = try PlaceCacheFixture()
+        defer { f.cleanup() }
+        try await f.seed(scope: scope)
+        try await f.seed(scope: scope, id: "shared")
+        try await f.store.configurePlaces(scope: scope, preferences: settings, sessionID: "one")
+        let key = try #require(try await f.store.desiredPlace(assetID: "asset", scope: scope)?.key)
+        let lease = try #require(try await f.store.beginPlace(key, scope: scope, sessionID: "one", automatic: true, now: .now))
+        #expect(try await finish(f, key, lease: lease))
+        let replacement = PlaceLocation(title: "Museum", address: "Museum · Shanghai", countryCode: "CN", language: .english)
+        for step in ["partial", "empty", "success"] {
+            try await f.store.rebuildPlaces(scope: scope, sessionID: "one")
+            let queue = try await f.store.pendingPlaces(scope: scope, retryFailed: false, now: .now)
+            #expect(queue.map(\.key) == [key])
+            let token = try #require(try await f.store.beginPlace(key, scope: scope, sessionID: "one", automatic: true, now: .now))
+            #expect(try await f.store.cachedAssetMetadata(id: "shared", scope: scope)?.cachedPlace == location)
+            let accepted = try await f.store.finishPlace(key, scope: scope, sessionID: "one", lease: token,
+                                                         location: step == "empty" ? nil : replacement,
+                                                         error: step == "partial" ? "Context unavailable" : nil,
+                                                         onDemandOnly: false, retryDelay: nil, now: .now)
+            #expect(accepted)
+            let stored = try await f.store.cachedAssetMetadata(id: "shared", scope: scope)
+            #expect(stored?.cachedPlace == (step == "success" ? replacement : location))
+            #expect(stored?.city == "Server city")
+        }
+    }
+
     @Test func interruptedFifthAttemptRemainsEligibleAfterRelaunch() async throws {
         let f = try PlaceCacheFixture()
         defer { f.cleanup() }

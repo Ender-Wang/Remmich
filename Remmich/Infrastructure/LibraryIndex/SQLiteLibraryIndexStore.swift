@@ -1269,9 +1269,10 @@ actor SQLiteLibraryIndexStore: LibraryIndexStoring, AlbumCatalogStoring {
             if let error {
                 let delay = max(retryDelay ?? 0, min(86400, 60 * pow(2, Double(attempts - 1))))
                 if let location {
+                    // Partial context is useful on a cold lookup, never as a replacement.
                     try database.execute("""
                     UPDATE cache.place_lookups SET location_json=?, outcome='found', fetched_at=?, expires_at=NULL
-                    WHERE scope=? AND lookup_id=?
+                    WHERE scope=? AND lookup_id=? AND location_json IS NULL
                     """, [.text(Self.encode(location)), .date(now), .text(scope.cacheNamespace), .text(key.id)])
                 }
                 try database.execute("""
@@ -1281,7 +1282,7 @@ actor SQLiteLibraryIndexStore: LibraryIndexStoring, AlbumCatalogStoring {
                       .text(scope.cacheNamespace), .text(key.id)])
             } else {
                 try database.execute("""
-                UPDATE cache.place_lookups SET location_json=?, outcome=?, work_state='idle',
+                UPDATE cache.place_lookups SET location_json=COALESCE(?,location_json), outcome=?, work_state='idle',
                 fetched_at=?, expires_at=?, retry_after=NULL, last_error=NULL, attempts=0, lease=NULL
                 WHERE scope=? AND lookup_id=?
                 """, [.optionalText(location.map { try Self.encode($0) }), .text(location == nil ? "noResult" : "found"),
@@ -1318,7 +1319,7 @@ actor SQLiteLibraryIndexStore: LibraryIndexStoring, AlbumCatalogStoring {
                 // Keep the last usable address while refreshing; active requests already fetch fresh data.
                 try database.execute("""
                 UPDATE cache.place_lookups SET work_state='pending', attempts=0, retry_after=NULL, last_error=NULL, lease=NULL,
-                    outcome=CASE WHEN location_json IS NULL THEN 'unresolved' ELSE outcome END
+                    outcome=CASE WHEN location_json IS NULL THEN 'unresolved' ELSE 'found' END, expires_at=NULL
                 WHERE scope=? AND lookup_id=?
                 """, [.text(scope.cacheNamespace), .text(record.key.id)])
             }
@@ -1472,7 +1473,7 @@ actor SQLiteLibraryIndexStore: LibraryIndexStoring, AlbumCatalogStoring {
         try database.execute("""
         DELETE FROM cache.asset_places WHERE scope=? AND desired=0 AND lookup_id IN
         (SELECT lookup_id FROM cache.place_lookups WHERE scope=?
-         AND NOT(outcome='found' AND location_json IS NOT NULL) AND (expires_at IS NULL OR expires_at <= ?))
+         AND location_json IS NULL AND (expires_at IS NULL OR expires_at <= ?))
         """, [.text(scope.cacheNamespace), .text(scope.cacheNamespace), .date(Date())])
         try database.execute("""
         DELETE FROM cache.place_lookups WHERE scope=? AND NOT EXISTS(

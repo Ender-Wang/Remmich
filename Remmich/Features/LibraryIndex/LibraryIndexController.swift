@@ -749,13 +749,13 @@ final class LibraryIndexController {
         }
     }
 
-    func syncPlaceCache() {
-        guard let scope else { return }
+    func syncPlaceCache(rebuild: Bool = false) {
+        guard let scope, !rebuild || automaticPlacesAllowed else { return }
         stopPlaceWork()
         placeCachingPaused = false
         preferences.set(true, forKey: "library-transfer-place-intent-\(scope.cacheNamespace)")
         saveCachePreferences()
-        refreshPlaces(manual: true, retryFailed: true)
+        refreshPlaces(manual: true, retryFailed: true, rebuild: rebuild)
     }
 
     func pausePlaceCache() {
@@ -1453,7 +1453,7 @@ final class LibraryIndexController {
         placesAreRunning = false
     }
 
-    private func refreshPlaces(manual: Bool = false, retryFailed: Bool = false, onlyIfNeeded: Bool = false) {
+    private func refreshPlaces(manual: Bool = false, retryFailed: Bool = false, onlyIfNeeded: Bool = false, rebuild: Bool = false) {
         guard let locations, let scope, scope.cacheNamespace == locations.namespace,
               !backgroundRefreshOnly, placeTask == nil,
               placeCachingEnabled || manual || hasManualPlaceCacheIntent(namespace: scope.cacheNamespace), !placeCachingPaused,
@@ -1464,6 +1464,10 @@ final class LibraryIndexController {
         placesAreRunning = !checkForWork && locations.automaticCachingAllowed
         placeTask = Task { [weak self] in
             guard let self, placeRunID == run, self.scope == scope, !Task.isCancelled else { return }
+            if rebuild {
+                await locations.prepareCacheRebuild()
+                guard placeRunID == run, self.scope == scope, !Task.isCancelled else { return }
+            }
             let completionAllowed: @MainActor () -> Bool = { [weak self] in self?.placeCacheMetadataReady == true }
             if checkForWork {
                 let settingsRevision = locations.revision

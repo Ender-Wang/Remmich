@@ -29,7 +29,7 @@ actor PhotonPlaceClient: PlaceLookingUp, PlaceCacheActivityReading {
 
     func lookup(_ key: PlaceCacheKey, scope: MediaAccountScope, automatic: Bool) async throws -> PlaceLocation? {
         try await lookup(key.coordinate, endpoint: key.endpoint, language: key.language, automatic: automatic,
-                         cache: automatic ? (key, scope) : nil)
+                         cache: (key, scope))
     }
 
     func configureCache(scope: MediaAccountScope, preferences: MapsPlacesPreferences, reset: Bool) async throws {
@@ -51,23 +51,28 @@ actor PhotonPlaceClient: PlaceLookingUp, PlaceCacheActivityReading {
     private func lookup(_ coordinate: PlaceCoordinate, endpoint: URL, language: PlaceLanguage, automatic: Bool,
                         cache: (PlaceCacheKey, MediaAccountScope)?) async throws -> PlaceLocation?
     {
-        guard !automatic || !PlaceCacheKey.isPublicService(endpoint) else { throw PlaceLookupError.automaticPublicService }
-        let decoded = try await response(Self.request(coordinate, endpoint: endpoint, language: language), automatic: automatic, cache: cache)
-        let fallback = decoded.location(language: language)
-        guard decoded.needsParkContext else { return fallback }
-        if let park = decoded.enclosingPark(in: decoded, coordinate: coordinate, language: language) {
-            return park
-        }
+        try Task.checkCancellation()
+        let isPublic = PlaceCacheKey.isPublicService(endpoint)
+        guard !automatic || !isPublic else { throw PlaceLookupError.automaticPublicService }
+        let transfer = automatic ? cache : nil
+        let decoded = try await response(Self.request(coordinate, endpoint: endpoint, language: language), automatic: automatic, cache: transfer)
+        let initial = decoded.selection(at: coordinate, language: language)
+        guard !isPublic, let filter = initial.filter else { return initial.location }
         do {
-            let parks = try await response(Self.request(coordinate, endpoint: endpoint, language: language, parksOnly: true), automatic: automatic, cache: cache)
-            return decoded.enclosingPark(in: parks, coordinate: coordinate, language: language) ?? fallback
+            try Task.checkCancellation()
+            let request = Self.request(coordinate, endpoint: endpoint, language: language, filter: filter)
+            // Even a viewer-initiated refinement must never redirect to public Photon.
+            let additional = try await response(request, automatic: true, cache: transfer)
+            return decoded.selection(at: coordinate, language: language, additional: additional).location
         } catch {
             try Task.checkCancellation()
-            if error as? PlaceLookupError == .automaticPublicService {
+            if error is CancellationError || error as? PlaceLookupError == .automaticPublicService {
                 throw error
             }
             // A failed optional context lookup must not discard a usable address.
-            if let fallback {
+            if let fallback = initial.location {
+                // The managed cache records a partial result and schedules its normal retry.
+                guard cache != nil else { return fallback }
                 throw PlaceLookupError.contextFailed(fallback, message: error.localizedDescription, retryAfter: (error as? PlaceLookupError)?.retryDelay)
             }
             throw error
@@ -82,7 +87,11 @@ actor PhotonPlaceClient: PlaceLookingUp, PlaceCacheActivityReading {
             data = result.data
             response = result.response
         } else {
-            (data, response) = try await session.data(for: request, delegate: PhotonRedirectPolicy(automatic: automatic))
+            do {
+                (data, response) = try await session.data(for: request, delegate: PhotonRedirectPolicy(automatic: automatic))
+            } catch let error as NSError where error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled {
+                throw CancellationError()
+            }
         }
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw PlaceLookupError.invalidResponse }
@@ -104,21 +113,18 @@ actor PhotonPlaceClient: PlaceLookingUp, PlaceCacheActivityReading {
         return try JSONDecoder().decode(PhotonResponse.self, from: data)
     }
 
-    nonisolated static func request(_ coordinate: PlaceCoordinate, endpoint: URL, language: PlaceLanguage, parksOnly: Bool = false) -> URLRequest {
+    nonisolated static func request(_ coordinate: PlaceCoordinate, endpoint: URL, language: PlaceLanguage, filter: PhotonResponse.Filter? = nil) -> URLRequest {
         var components = URLComponents(url: endpoint.appending(path: "reverse"), resolvingAgainstBaseURL: false)!
         components.queryItems = [
             .init(name: "lat", value: String(coordinate.latitude)),
             .init(name: "lon", value: String(coordinate.longitude)),
             .init(name: "lang", value: language.photonValue),
-            .init(name: "limit", value: parksOnly ? "10" : "5"),
+            .init(name: "limit", value: filter == .parks ? "10" : "5"),
         ]
-        if parksOnly {
-            components.queryItems?.append(contentsOf: [
-                .init(name: "osm_tag", value: "leisure:park"),
-                .init(name: "osm_tag", value: "leisure:garden"),
-                .init(name: "osm_tag", value: "leisure:nature_reserve"),
-                .init(name: "radius", value: "2"),
-            ])
+        if let filter {
+            let tags = filter == .parks ? PhotonResponse.parks : PhotonResponse.venues
+            components.queryItems?.append(contentsOf: tags.map { .init(name: "osm_tag", value: $0) })
+            components.queryItems?.append(.init(name: "radius", value: "2"))
         }
         var request = URLRequest(url: components.url!)
         request.setValue("application/json", forHTTPHeaderField: "Accept")

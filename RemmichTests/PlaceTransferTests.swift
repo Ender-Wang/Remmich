@@ -154,14 +154,15 @@ struct PlaceTransferTests {
         #expect(try journal.configurePlaces(.init(endpoint: fixture.key.endpoint.absoluteString, localCountries: ["CN"]), reset: true).map(\.id) == [next.id])
     }
 
-    @Test func completedBaseResponseSurvivesContextHandoffAndReplay() throws {
+    @Test(arguments: [PhotonResponse.Filter.parks, .venues])
+    func completedBaseResponseSurvivesContextHandoffAndReplay(filter: PhotonResponse.Filter) throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
         var journal = fixture.journal
         var base = fixture.job
         base.state = .completed
         journal.update(base)
-        let request = PhotonPlaceClient.request(fixture.key.coordinate, endpoint: fixture.key.endpoint, language: .english, parksOnly: true)
+        let request = PhotonPlaceClient.request(fixture.key.coordinate, endpoint: fixture.key.endpoint, language: .english, filter: filter)
         var context = try journal.job(url: #require(request.url), kind: .place, owner: fixture.owner, sourceRevision: fixture.key.id)
         context.state = .running
         context.nativeTaskID = 8

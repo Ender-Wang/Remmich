@@ -178,9 +178,9 @@ nonisolated struct PhotonResponse: Decodable, Sendable {
             private enum CodingKeys: String, CodingKey { case type, coordinates }
 
             init(from decoder: any Decoder) throws {
-                let values = try decoder.container(keyedBy: CodingKeys.self)
-                type = try values.decode(String.self, forKey: .type)
-                coordinates = type == "Point" ? try? values.decode([Double].self, forKey: .coordinates) : nil
+                let values = try? decoder.container(keyedBy: CodingKeys.self)
+                type = (try? values?.decode(String.self, forKey: .type)) ?? ""
+                coordinates = type == "Point" ? try? values?.decode([Double].self, forKey: .coordinates) : nil
             }
         }
 
@@ -188,7 +188,40 @@ nonisolated struct PhotonResponse: Decodable, Sendable {
             let name: String?
             let osm_key: String?
             let osm_value: String?
-            let extent: [Double]?
+            var tag: String { "\(osm_key ?? ""):\(osm_value ?? "")" }
+            var isComplex: Bool { PhotonResponse.complexes.contains(tag) }
+            var isPark: Bool { PhotonResponse.parks.contains(tag) }
+            var isVenue: Bool { PhotonResponse.venues.contains(tag) }
+            var maximumSpan: Double {
+                switch tag {
+                case "boundary:national_park": 0.5
+                case "aeroway:aerodrome": 0.2
+                case "amenity:university", "amenity:college", "tourism:zoo", "tourism:theme_park",
+                     "leisure:resort", "tourism:resort", "leisure:water_park", "natural:beach",
+                     "historic:archaeological_site": 0.1
+                default: isPark ? 0.1 : 0.01
+                }
+            }
+
+            /// A malformed area is not proof that this is a point landmark.
+            private struct Extent: Decodable, Sendable {
+                let values: [Double]
+                init(from decoder: Decoder) throws {
+                    values = (try? [Double](from: decoder)) ?? []
+                }
+            }
+
+            private let extent: Extent?
+            var boundsValues: [Double]? { extent?.values }
+
+            var code: String {
+                countrycode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+            }
+
+            var hasName: Bool {
+                name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            }
+
             let district: String?
             let locality: String?
             let city: String?
@@ -204,36 +237,114 @@ nonisolated struct PhotonResponse: Decodable, Sendable {
 
     let features: [Feature]
     private static let landmarkKeys: Set<String> = ["tourism", "leisure", "historic", "amenity", "man_made", "natural"]
-    private static let parkValues: Set<String> = ["park", "garden", "nature_reserve"]
+    enum Filter { case parks, venues }
+
+    // Use the same tags for Photon filters and local ranking. Botanical gardens and
+    // opera houses often arrive under the primary garden and theatre tags.
+    static let parks = ["leisure:park", "leisure:garden", "leisure:nature_reserve", "boundary:national_park"]
+    private static let complexes = [
+        "shop:mall", "amenity:conference_centre", "amenity:exhibition_centre", "leisure:sports_centre",
+        "aeroway:aerodrome", "leisure:resort", "tourism:resort", "tourism:theme_park", "leisure:water_park",
+    ]
+    static let venues = [
+        "aeroway:terminal", "railway:station", "public_transport:station", "building:train_station", "amenity:ferry_terminal",
+        "amenity:place_of_worship", "building:temple", "building:church", "building:cathedral",
+        "building:chapel", "building:mosque", "building:shrine", "building:synagogue",
+        "amenity:cinema", "amenity:library", "amenity:theatre", "amenity:opera_house", "amenity:arts_centre",
+        "amenity:concert_hall", "amenity:events_venue", "building:theatre", "building:opera_house",
+        "building:museum", "tourism:museum", "tourism:gallery", "tourism:zoo", "tourism:aquarium",
+        "tourism:attraction", "tourism:viewpoint", "natural:beach", "leisure:amusement_arcade",
+        "leisure:stadium", "building:stadium", "amenity:university", "building:university", "amenity:college",
+        "amenity:research_institute", "amenity:research_institution", "office:research",
+        "historic:castle", "historic:monument", "historic:memorial", "historic:archaeological_site",
+        "historic:ruins", "historic:building",
+    ] + parks + complexes
+
+    private typealias Bounds = (west: Double, north: Double, east: Double, south: Double, area: Double)
+
+    private func enclosingBounds(_ p: Feature.Properties, _ capture: PlaceCoordinate) -> Bounds? {
+        // Subtracting two decimal endpoints can round an exact limit upward.
+        // Bound the tolerance by one representable step at the largest longitude.
+        let limit = p.maximumSpan + Double(180).ulp
+        guard let box = bounds(p.boundsValues), contains(capture, in: box),
+              max(box.east - box.west, box.north - box.south) <= limit else { return nil }
+        return box
+    }
+
+    /// Rank the two batches together, keeping Photon order for otherwise equal matches.
+    /// Only the primary result can contribute a point name or supply the country.
+    func selection(at coordinate: PlaceCoordinate, language: PlaceLanguage,
+                   additional: PhotonResponse? = nil) -> (location: PlaceLocation?, filter: Filter?)
+    {
+        guard let first = features.first else { return (nil, nil) }
+        let primary = first.properties
+        let country = primary.code
+        let candidates = features.prefix(5) + (additional?.features.prefix(5) ?? [])
+        var best: (index: Int, value: Feature.Properties, area: Double)?
+        for (index, feature) in candidates.enumerated() {
+            let value = feature.properties
+            guard !country.isEmpty, value.code == country, value.isVenue, value.hasName,
+                  let box = enclosingBounds(value, coordinate) else { continue }
+            if let best {
+                let winsTie = box.area == best.area && best.value.isComplex && !value.isComplex
+                guard box.area < best.area || winsTie else { continue }
+            }
+            best = (index, value, box.area)
+        }
+
+        // Never restore a rejected footprint through the first-hit address fallback.
+        let canUsePoint = primary.boundsValues == nil && !primary.isComplex
+            && (first.geometry == nil || point(first) != nil)
+        let usePrimaryArea = !primary.isVenue && enclosingBounds(primary, coordinate) != nil
+        let result = location(language: language, value: best?.value ?? primary,
+                              includeName: best != nil || canUsePoint || usePrimaryArea)
+        guard !country.isEmpty else { return (result, nil) }
+        if needsParkContext, best == nil || best?.value.isPark == true || best?.index == 0 {
+            if let parent = enclosingPark(in: self, coordinate: coordinate, language: language) {
+                return (parent, nil)
+            }
+            if let additional, let parent = enclosingPark(in: additional, coordinate: coordinate, language: language, limit: 10) {
+                return (parent, nil)
+            }
+            return (result, additional == nil ? .parks : nil)
+        }
+        if let best {
+            return (result, additional == nil && best.value.isComplex ? .venues : nil)
+        }
+        let knownPoint = canUsePoint && primary.isVenue && primary.hasName
+        let hasGeometry = point(first) != nil || bounds(primary.boundsValues) != nil
+        return (result, additional == nil && !knownPoint && hasGeometry ? .venues : nil)
+    }
 
     var needsParkContext: Bool {
-        guard let feature = features.first else { return false }
+        guard let feature = features.first, !feature.properties.code.isEmpty, feature.properties.hasName else { return false }
         let value = feature.properties
-        if bounds(value.extent) != nil {
-            return (value.osm_key == "leisure" && Self.parkValues.contains(value.osm_value ?? ""))
+        if bounds(value.boundsValues) != nil {
+            return value.isPark
                 || (value.osm_key == "amenity" && value.osm_value == "shelter")
                 || (value.osm_key == "tourism" && ["artwork", "attraction", "viewpoint"].contains(value.osm_value ?? ""))
                 || (value.osm_key == "historic" && ["memorial", "monument"].contains(value.osm_value ?? ""))
         }
         // A point POI may be a statue or scenic stop within a larger park.
         // Malformed area extents must not be treated as point-only evidence.
-        return value.extent == nil && Self.landmarkKeys.contains(value.osm_key ?? "") && point(feature) != nil
+        let scenic = ["historic", "natural", "man_made"].contains(value.osm_key ?? "")
+            || ["tourism:artwork", "tourism:attraction", "tourism:viewpoint", "amenity:shelter"].contains(value.tag)
+        return value.boundsValues == nil && scenic && point(feature) != nil
     }
 
     /// Photon extents are bounding boxes, not exact boundaries. Require a nested
     /// park extent or landmark point as well as GPS, rather than any nearby park.
-    func enclosingPark(in candidates: PhotonResponse, coordinate: PlaceCoordinate, language: PlaceLanguage) -> PlaceLocation? {
+    func enclosingPark(in candidates: PhotonResponse, coordinate: PlaceCoordinate, language: PlaceLanguage, limit: Int = 5) -> PlaceLocation? {
         guard needsParkContext, let original = features.first?.properties,
-              let country = original.countrycode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
-              !country.isEmpty else { return nil }
-        let inner = bounds(original.extent)
+              !original.code.isEmpty else { return nil }
+        let inner = bounds(original.boundsValues)
         let originalPoint = features.first.flatMap(point)
-        let parents = candidates.features.filter { feature in
+        let parents = candidates.features.prefix(limit).filter { feature in
             let value = feature.properties
-            guard value.osm_key == "leisure", Self.parkValues.contains(value.osm_value ?? ""),
-                  value.countrycode?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == country,
-                  let outer = bounds(value.extent), value.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
-                  contains(coordinate, in: outer) else { return false }
+            guard value.isPark,
+                  value.code == original.code,
+                  let outer = enclosingBounds(value, coordinate),
+                  value.hasName else { return false }
             if let inner {
                 return outer.west <= inner.west && outer.east >= inner.east
                     && outer.south <= inner.south && outer.north >= inner.north
@@ -242,8 +353,8 @@ nonisolated struct PhotonResponse: Decodable, Sendable {
             return originalPoint.map { contains($0, in: outer) } ?? false
         }
         // Prefer the closest enclosing level, rather than an unrelated large area.
-        guard let parent = parents.min(by: { bounds($0.properties.extent)!.area < bounds($1.properties.extent)!.area }) else { return nil }
-        return PhotonResponse(features: [parent]).location(language: language, detailName: original.name)
+        guard let parent = parents.min(by: { bounds($0.properties.boundsValues)!.area < bounds($1.properties.boundsValues)!.area }) else { return nil }
+        return location(language: language, value: parent.properties, detailName: original.name)
     }
 
     private func point(_ feature: Feature) -> PlaceCoordinate? {
@@ -252,26 +363,32 @@ nonisolated struct PhotonResponse: Decodable, Sendable {
         return PlaceCoordinate(latitude: coordinates[1], longitude: coordinates[0])
     }
 
-    private func contains(_ coordinate: PlaceCoordinate, in bounds: (west: Double, north: Double, east: Double, south: Double, area: Double)) -> Bool {
+    private func contains(_ coordinate: PlaceCoordinate, in bounds: Bounds) -> Bool {
         bounds.west <= coordinate.longitude && coordinate.longitude <= bounds.east
             && bounds.south <= coordinate.latitude && coordinate.latitude <= bounds.north
     }
 
-    private func bounds(_ extent: [Double]?) -> (west: Double, north: Double, east: Double, south: Double, area: Double)? {
+    private func bounds(_ extent: [Double]?) -> Bounds? {
         guard let extent, extent.count == 4, extent.allSatisfy(\.isFinite),
               extent[0] < extent[2], extent[3] < extent[1],
               extent[0] >= -180, extent[2] <= 180, extent[3] >= -90, extent[1] <= 90 else { return nil }
         return (extent[0], extent[1], extent[2], extent[3], (extent[2] - extent[0]) * (extent[1] - extent[3]))
     }
 
-    func location(language: PlaceLanguage, detailName: String? = nil) -> PlaceLocation? {
-        // Do not promote an arbitrary later POI when the best match is a road.
-        guard let value = features.first?.properties else { return nil }
-        let name = Self.landmarkKeys.contains(value.osm_key ?? "") ? value.name : nil
+    func location(language: PlaceLanguage, value candidate: Feature.Properties? = nil,
+                  detailName: String? = nil, includeName: Bool = true) -> PlaceLocation?
+    {
+        guard let primary = features.first?.properties else { return nil }
+        let value = candidate ?? primary
+        let named = Self.landmarkKeys.contains(value.osm_key ?? "") || value.isVenue
+        let name = includeName && named ? value.name : nil
+        let city = value.city ?? primary.city
+        let country = value.country ?? primary.country
         let names = [detailName, name]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        let parts = [detailName, name, value.locality, value.district, value.city, value.county, value.state, value.country]
+        let parts = [detailName, name, value.locality ?? primary.locality, value.district ?? primary.district,
+                     city, value.county ?? primary.county, value.state ?? primary.state, country]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var unique: [String] = []
@@ -281,7 +398,7 @@ nonisolated struct PhotonResponse: Decodable, Sendable {
         guard let fallbackTitle = unique.first else { return nil }
         let title = unique.prefix(Set(names).count).joined(separator: " · ")
         return .init(title: title.isEmpty ? fallbackTitle : title, address: unique.joined(separator: " · "),
-                     countryCode: value.countrycode?.uppercased() ?? "", language: language,
-                     administrativePlace: TimelinePlace(city: value.city, country: value.country))
+                     countryCode: value.code, language: language,
+                     administrativePlace: TimelinePlace(city: city, country: country))
     }
 }

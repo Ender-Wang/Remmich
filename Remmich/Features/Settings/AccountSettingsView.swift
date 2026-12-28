@@ -131,6 +131,7 @@ struct AccountSettingsView: View {
     @State private var saveError: String?
     @State private var pendingAccountDeletion: StoredLibraryAccount?
     @State private var showsThumbnailRebuildConfirmation = false
+    @State private var showsPlaceRebuildConfirmation = false
     @State private var showsThumbnailClearConfirmation = false
     @State private var libraryIndexClock = Date()
     @State private var profileCardSummaries: [SettingsPage: ProfileCardSummary] = [:]
@@ -1521,6 +1522,20 @@ struct AccountSettingsView: View {
                     }
                 }
                 .disabled(!libraryIndex.automaticPlacesAllowed)
+                if libraryIndex.automaticPlacesAllowed {
+                    Button {
+                        showsPlaceRebuildConfirmation = true
+                    } label: {
+                        actionRow("Rebuild Place Cache", symbol: "arrow.triangle.2.circlepath")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(libraryIndex.placesAreRunning || libraryIndex.placeCacheWaitingReason != nil || progress.eligible == 0)
+                    .confirmationDialog("Rebuild Place Cache?", isPresented: $showsPlaceRebuildConfirmation, titleVisibility: .visible) {
+                        Button("Rebuild Place Cache") { libraryIndex.syncPlaceCache(rebuild: true) }
+                    } message: {
+                        Text("Look up all cached photo and video locations again on your custom Photon server. Existing names stay visible until replaced. Asset Cache stays unchanged.")
+                    }
+                }
                 Divider()
                 Toggle("Auto-cache places", isOn: Binding(
                     get: { libraryIndex.placeCachingEnabled }, set: { libraryIndex.setPlaceCacheEnabled($0) }
