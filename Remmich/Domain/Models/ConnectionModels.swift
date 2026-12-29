@@ -32,11 +32,15 @@ nonisolated struct ServerDetails: Codable, Hashable, Sendable {
 }
 
 nonisolated enum ServerCompatibility {
-    static let testedDescription = "Immich 3.2.x"
+    private static let supportedMajors = 3 ... 4
+
+    static func supportsSearch(_ version: ServerVersion) -> Bool {
+        supportedMajors.contains(version.major) && (version.major > 3 || version.minor >= 2)
+    }
 
     static func rejectionMessage(for version: ServerVersion) -> String? {
-        guard version.major == 3 else {
-            return "Remmich currently supports Immich 3.x. This server reports \(version.description)."
+        guard supportedMajors.contains(version.major) else {
+            return "Remmich currently supports Immich 3.x and 4.x. This server reports \(version.description)."
         }
         return nil
     }

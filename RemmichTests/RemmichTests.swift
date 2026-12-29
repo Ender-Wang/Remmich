@@ -311,12 +311,21 @@ struct RemmichTests {
         }
     }
 
-    @Test func compatibilityAcceptsTestedMajorAndRejectsBreakingMajor() {
-        let tested = ServerVersion(major: 3, minor: 2, patch: 0, prerelease: nil)
-        let breaking = ServerVersion(major: 4, minor: 0, patch: 0, prerelease: nil)
-
-        #expect(ServerCompatibility.rejectionMessage(for: tested) == nil)
-        #expect(ServerCompatibility.rejectionMessage(for: breaking)?.contains("v4.0.0") == true)
+    @Test(arguments: [
+        (2, 9, false, false),
+        (3, 1, true, false),
+        (3, 2, true, true),
+        (4, 0, true, true),
+        (5, 0, false, false),
+    ])
+    func serverCompatibility(major: Int, minor: Int, canConnect: Bool, canSearch: Bool) {
+        let version = ServerVersion(major: major, minor: minor, patch: 0, prerelease: nil)
+        let rejection = ServerCompatibility.rejectionMessage(for: version)
+        #expect((rejection == nil) == canConnect)
+        if let rejection {
+            #expect(rejection.contains(version.description))
+        }
+        #expect(ServerCompatibility.supportsSearch(version) == canSearch)
     }
 
     @Test @MainActor func freshSignInUsesImplicitPrimaryWithoutSavingAProfile() async {

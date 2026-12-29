@@ -33,6 +33,27 @@ struct LibraryReadTests {
         #expect(try await client.timelineAssets(in: "2026-11-01", query: query).isEmpty)
     }
 
+    @Test func readsImmich4NullableLibraryFields() async throws {
+        let client = try Self.client { _, operation in
+            switch operation {
+            case "getPartners":
+                #"[{"id":"partner","name":null,"email":"partner@example.com","avatarColor":"primary","profileChangedAt":"2026-11-01T00:00:00Z","profileImagePath":null}]"#
+            case "getAllPeople":
+                #"{"hidden":0,"total":1,"people":[{"id":"person","isHidden":false,"name":null,"thumbnailPath":null,"birthDate":null,"otherPeople":[],"sharedBy":[],"sharedWith":[]}]}"#
+            default:
+                #"{"id":"album","albumName":"Park","description":null,"albumThumbnailAssetId":null,"assetCount":0,"createdAt":"2026-11-01T00:00:00Z","updatedAt":"2026-11-02T00:00:00Z","shared":false,"hasSharedLink":false,"isActivityEnabled":false,"isPinned":false,"albumUsers":[{"role":"owner","user":{"id":"owner","name":null,"email":"owner@example.com","avatarColor":"primary","profileChangedAt":"2026-11-01T00:00:00Z","profileImagePath":null}}]}"#
+            }
+        }
+        let partner = try #require(await client.incomingPartners().first)
+        #expect(partner.name.isEmpty)
+        #expect(!partner.hasProfileImage)
+        #expect(try await client.people(page: 1, size: 10).people.first?.name == "")
+        let album = try await client.album(id: "album")
+        #expect(album.description.isEmpty)
+        #expect(album.ownerName == nil)
+        #expect(album.ownerID == "owner")
+    }
+
     @Test func requestsOnlyIncomingPartnerRelationships() async throws {
         let client = try Self.client { request, operation in
             #expect(operation == "getPartners")

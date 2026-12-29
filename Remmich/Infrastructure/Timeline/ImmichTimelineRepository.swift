@@ -637,7 +637,7 @@ actor ImmichTimelineRepository: TimelineReading, VideoReading, AssetDetailReadin
     }
 
     private func searchContext() throws -> (ImmichClient, UInt64) {
-        guard let version = session?.serverVersion, version.major == 3, version.minor >= 2 else {
+        guard let version = session?.serverVersion, ServerCompatibility.supportsSearch(version) else {
             throw SearchReadError.incompatibleServer
         }
         return try requestContext()

@@ -418,11 +418,12 @@ func userConfigFixture(mapEnabled: Bool = true, externalDomain: String = "") -> 
 
 @Suite("Onboarding operation audit")
 struct OnboardingOperationAuditTests {
-    @Test func recordsOnlyApprovedOperations() async throws {
+    @Test(arguments: [3, 4])
+    func recordsOnlyApprovedOperations(major: Int) async throws {
         let recorder = OperationRecorder()
         let client = try ImmichClient(
             apiURL: #require(URL(string: "https://photos.example.com/api")),
-            transport: OnboardingTransport(recorder: recorder)
+            transport: OnboardingTransport(recorder: recorder, major: major)
         )
 
         let info = try await client.validateServer()
@@ -430,7 +431,8 @@ struct OnboardingOperationAuditTests {
         let userID = try await client.authenticatedUserID()
         try await client.logout()
 
-        #expect(info.version.description == "v3.2.0")
+        #expect(info.version.description == (major == 4 ? "v4.0.1" : "v3.2.0"))
+        #expect(session.name == (major == 4 ? "" : "Reader"))
         #expect(session.userEmail == "reader@example.com")
         #expect(userID == session.userID)
         let operations = await recorder.operations
@@ -534,6 +536,7 @@ private func timelineResponse(
 
 private struct OnboardingTransport: ClientTransport {
     let recorder: OperationRecorder
+    let major: Int
 
     func send(
         _ request: HTTPRequest,
@@ -542,13 +545,15 @@ private struct OnboardingTransport: ClientTransport {
         operationID: String
     ) async throws -> (HTTPResponse, HTTPBody?) {
         await recorder.record(id: operationID, method: request.method)
+        let name = major == 4 ? "null" : #""Reader""#
+        let empty = major == 4 ? "null" : #""""#
         let (status, json): (HTTPResponse.Status, String) = switch operationID {
         case "pingServer": (.ok, #"{"res":"pong"}"#)
-        case "getServerVersion": (.ok, #"{"major":3,"minor":2,"patch":0}"#)
+        case "getServerVersion": (.ok, major == 4 ? #"{"major":4,"minor":0,"patch":1,"prerelease":null,"featureLevel":5}"# : #"{"major":3,"minor":2,"patch":0}"#)
         case "getServerConfig": (.ok, #"{"externalDomain":"https://photos.example.com","isInitialized":true,"isOnboarded":true,"loginPageMessage":"","maintenanceMode":false,"mapDarkStyleUrl":"","mapLightStyleUrl":"","minFaces":3,"oauthButtonText":"Login with OAuth","publicUsers":false,"trashDays":30,"userDeleteDelay":7}"#)
         case "getServerFeatures": (.ok, #"{"configFile":true,"duplicateDetection":true,"email":false,"facialRecognition":true,"importFaces":true,"map":true,"oauth":false,"oauthAutoLaunch":false,"ocr":true,"passwordLogin":true,"realtimeTranscoding":true,"reverseGeocoding":true,"search":true,"sidecar":true,"smartSearch":true,"trash":true}"#)
-        case "login": (.created, #"{"accessToken":"token","isAdmin":false,"isOnboarded":true,"name":"Reader","profileImagePath":"","shouldChangePassword":false,"userEmail":"reader@example.com","userId":"123e4567-e89b-42d3-a456-426614174000"}"#)
-        case "getMyUser": (.ok, #"{"avatarColor":"primary","clusterGroupId":"223e4567-e89b-42d3-a456-426614174000","createdAt":"2026-01-01T00:00:00Z","deletedAt":null,"email":"reader@example.com","id":"123e4567-e89b-42d3-a456-426614174000","isAdmin":false,"license":null,"name":"Reader","oauthId":"","profileChangedAt":"2026-01-01T00:00:00Z","profileImagePath":"","quotaSizeInBytes":null,"quotaUsageInBytes":0,"shouldChangePassword":false,"status":"active","storageLabel":null,"updatedAt":"2026-01-01T00:00:00Z"}"#)
+        case "login": (.created, #"{"accessToken":"token","isAdmin":false,"isOnboarded":true,"name":\#(name),"profileImagePath":\#(empty),"shouldChangePassword":false,"userEmail":"reader@example.com","userId":"123e4567-e89b-42d3-a456-426614174000"}"#)
+        case "getMyUser": (.ok, #"{"avatarColor":"primary","clusterGroupId":"223e4567-e89b-42d3-a456-426614174000","createdAt":"2026-01-01T00:00:00Z","deletedAt":null,"email":"reader@example.com","id":"123e4567-e89b-42d3-a456-426614174000","isAdmin":false,"license":null,"name":\#(name),"oauthId":\#(empty),"profileChangedAt":"2026-01-01T00:00:00Z","profileImagePath":\#(empty),"quotaSizeInBytes":null,"quotaUsageInBytes":0,"shouldChangePassword":false,"status":"active","storageLabel":null,"updatedAt":"2026-01-01T00:00:00Z"}"#)
         case "logout": (.ok, #"{"redirectUri":"/","successful":true}"#)
         default: throw ImmichAPIError.readOnlyPolicyViolation(operationID: operationID)
         }

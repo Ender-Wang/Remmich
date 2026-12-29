@@ -135,6 +135,8 @@ The source follows releases published from `main`, including release candidates.
 
 You can also follow [Build and run](CONTRIBUTING.md#build-and-run) to build from source. After installing, sign in with your Immich server address and credentials. Add a Primary address and optional Fallback addresses in **Profile → Connection** if needed.
 
+Remmich supports Immich 3.x and 4.x. Search requires Immich 3.2 or later.
+
 ## Features
 
 - **🔍 Timelines:** Separate Photos and Videos timelines with pinch-to-zoom, date cards and saved browsing positions. Cached timelines show about two screenfuls first, then load older items without moving the viewport. Videos, Albums, and Search prepare their first views while Photos loads its history.
