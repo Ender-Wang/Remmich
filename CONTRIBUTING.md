@@ -379,7 +379,9 @@ xcodebuild build-for-testing \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-This compiles test products; it does not execute the tests. Run relevant app tests in Xcode, and verify media behavior, gestures, rotation, and accessibility on a physical device. The [Build workflow](.github/workflows/build.yml) produces one set of app/test products; [Tests](.github/workflows/test.yml) runs the package and app-logic tests against that build's revision. The separate [Release workflow](.github/workflows/release.yml) handles eligible archives and publication after Tests succeeds.
+This compiles test products without running the tests. Run relevant app tests in Xcode, and verify media behavior, gestures, rotation, and accessibility on a physical device.
+
+For pull requests, [Build](.github/workflows/build.yml) calls [Tests](.github/workflows/test.yml) directly. Both jobs use the same temporary merge commit. The test results appear on the PR, and the run produces no release context. For pushes and manual builds, a successful Build starts a separate Tests run. Failed and cancelled builds skip testing.
 
 Run the API package tests with:
 
@@ -395,7 +397,7 @@ swiftformat --lint --config .swiftformat path/to/ChangedFile.swift
 
 ### Release IPAs
 
-The Actions sidebar separates **Build → Tests → Release**. After successful tests, Tests records the original Build run ID and tested SHA in a small release-context artifact. Release verifies both successful runs through GitHub's API and archives that exact revision. Only same-repository `push` or manual Build runs on `main`/`develop` qualify.
+For pushes and manual builds, the Actions sidebar separates **Build → Tests → Release**. After successful tests, Tests records the original Build run ID and tested SHA in a small release-context artifact. [Release](.github/workflows/release.yml) verifies both successful runs through GitHub's API and archives that exact revision. Only same-repository `push` or manual Build runs on `main`/`develop` qualify.
 
 - A tested commit changing `Remmich.xcodeproj/project.pbxproj` checks for a release automatically. To check an unchanged project version, run the **Build** workflow manually on the intended branch.
 - To retry only packaging/publication, choose **Actions → Release → Run workflow**, select the branch matching the successful Tests run, and enter its `tests_run_id` (the number in its Actions URL). This bypasses the project-file change check, but still requires successful Build/Tests and an unused tag. The 30-day release-context artifact must exist; runs from before this split or expired artifacts require a fresh Build/Tests run.

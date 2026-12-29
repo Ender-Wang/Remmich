@@ -1,6 +1,7 @@
 name: Tests
 
 on:
+  workflow_call:
   workflow_run:
     workflows: [Build]
     types: [completed]
@@ -9,41 +10,38 @@ permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: tests-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
-
 jobs:
   test:
     name: Tests
+    # PRs call this job directly. Skip their completion event and any
+    # unsuccessful builds before reserving a runner or cancelling other tests.
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    concurrency:
+      group: tests-${{ github.event.workflow_run.head_branch || github.ref }}
+      cancel-in-progress: true
     runs-on: xcode-27
     timeout-minutes: 120
     env:
+      BUILD_RUN_ID: ${{ github.event.workflow_run.id || github.run_id }}
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       IPHONE_DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
 
     steps:
-      - name: Require a successful build
-        env:
-          BUILD_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-        run: |
-          if [[ "$BUILD_CONCLUSION" != "success" ]]; then
-            echo "The triggering Build workflow concluded with: $BUILD_CONCLUSION"
-            exit 1
-          fi
-
       - name: Download test products
         uses: actions/download-artifact@v5
         with:
           name: remmich-test-products
           path: ${{ runner.temp }}/RemmichBuildArtifact
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.event_name == 'workflow_run' && github.token || '' }}
+          run-id: ${{ env.BUILD_RUN_ID }}
 
       - name: Restore test products
         id: test-products
         env:
-          BUILD_REVISION: ${{ github.event.workflow_run.head_sha }}
+          BUILD_REVISION: ${{ github.event_name == 'pull_request' && github.sha || github.event.workflow_run.head_sha }}
         run: |
           test_products_path="$RUNNER_TEMP/RemmichTestProducts"
           mkdir -p "$test_products_path"
@@ -55,7 +53,7 @@ jobs:
             exit 1
           fi
           if [[ "$tested_revision" != "$BUILD_REVISION" ]]; then
-            echo "The downloaded test products do not match the triggering Build revision."
+            echo "Expected test products for $BUILD_REVISION, received $tested_revision."
             exit 1
           fi
           xctestrun_path="$(find "$test_products_path/Products" -maxdepth 1 -name '*.xctestrun' -print -quit)"
@@ -92,8 +90,8 @@ jobs:
             | xcbeautify
 
       - name: Record successful tested revision
+        if: github.event_name == 'workflow_run'
         env:
-          BUILD_RUN_ID: ${{ github.event.workflow_run.id }}
           TESTED_REVISION: ${{ steps.test-products.outputs.tested-revision }}
         run: |
           python3 - <<'PY'
@@ -107,6 +105,7 @@ jobs:
           PY
 
       - name: Upload release context
+        if: github.event_name == 'workflow_run'
         uses: actions/upload-artifact@v4
         with:
           name: remmich-release-context
@@ -132,7 +131,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
-          name: remmich-test-results-${{ github.event.workflow_run.id }}
+          name: remmich-test-results-${{ env.BUILD_RUN_ID }}
           path: ${{ runner.temp }}/Remmich*.xcresult
           if-no-files-found: ignore
           retention-days: 7

@@ -90,3 +90,13 @@ jobs:
       - name: Shut down simulator
         if: ${{ always() }}
         run: xcrun simctl shutdown all || true
+
+  # Keep PR tests on the merge commit. A downstream workflow_run only
+  # identifies the contributor's head commit, which differs from GITHUB_SHA.
+  pr-tests:
+    if: github.event_name == 'pull_request'
+    needs: build
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/test.yml
