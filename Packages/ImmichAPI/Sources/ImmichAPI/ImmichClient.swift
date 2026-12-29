@@ -136,7 +136,7 @@ public actor ImmichClient {
                 accessToken: response.accessToken,
                 userID: response.userId,
                 userEmail: response.userEmail,
-                name: response.name,
+                name: response.name ?? "",
                 isAdmin: response.isAdmin,
                 isOnboarded: response.isOnboarded,
                 shouldChangePassword: response.shouldChangePassword
@@ -241,7 +241,7 @@ public actor ImmichClient {
     private static func album(from response: Components.Schemas.AlbumResponseDto) throws -> ImmichAlbum {
         guard !response.id.isEmpty, response.assetCount >= 0 else { throw ImmichAPIError.invalidResponse }
         let owner = response.albumUsers.first { $0.role == .owner }?.user
-        return ImmichAlbum(id: response.id, name: response.albumName, description: response.description,
+        return ImmichAlbum(id: response.id, name: response.albumName, description: response.description ?? "",
                            thumbnailAssetID: response.albumThumbnailAssetId, assetCount: response.assetCount,
                            updatedAt: response.updatedAt, createdAt: response.createdAt,
                            startDate: response.startDate, endDate: response.endDate,
@@ -370,7 +370,7 @@ public actor ImmichClient {
                 case let .ok(response): page = try response.body.json.assets
                 case let .undocumented(statusCode, _): throw Self.map(status: statusCode)
                 }
-                // Ranked search has no server cursor. Request a larger ranked
+                // Immich 3.2 lacks a ranked search cursor. Request a larger ranked
                 // window on demand and let Search append only previously unseen IDs.
                 nextCursor = page.items.count >= limit && limit < 1000 ? String(min(limit * 2, 1000)) : nil
             } else {
@@ -500,7 +500,7 @@ public actor ImmichClient {
             case let .ok(response):
                 let result = try response.body.json
                 return ImmichPeoplePage(people: result.people.filter { !$0.isHidden }.map {
-                    ImmichPerson(id: $0.id, name: $0.name, updatedAt: $0.updatedAt)
+                    ImmichPerson(id: $0.id, name: $0.name ?? "", updatedAt: $0.updatedAt)
                 }, hasNextPage: result.hasNextPage ?? (page * size < result.total))
             case let .undocumented(statusCode, _): throw Self.map(status: statusCode)
             }
@@ -534,7 +534,7 @@ public actor ImmichClient {
             switch try await makeClient().getPartners(.init(query: .init(direction: .shared_hyphen_with))) {
             case let .ok(response):
                 return try response.body.json.map {
-                    ImmichPartner(id: $0.id, name: $0.name, hasProfileImage: !$0.profileImagePath.isEmpty,
+                    ImmichPartner(id: $0.id, name: $0.name ?? "", hasProfileImage: $0.profileImagePath?.isEmpty == false,
                                   profileChangedAt: $0.profileChangedAt)
                 }
             case let .undocumented(statusCode, _): throw Self.map(status: statusCode)

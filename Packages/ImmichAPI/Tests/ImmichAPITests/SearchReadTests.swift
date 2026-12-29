@@ -5,6 +5,15 @@ import Testing
 @testable import ImmichAPI
 
 struct SearchReadTests {
+    @Test func readsImmich4SearchPageWithoutAlbumsOrFacets() async throws {
+        let client = try client { _, _, _ in
+            #"{"assets":{"count":0,"items":[],"nextCursor":"next","nextPage":null}}"#
+        }
+        let page = try await client.search(.init(mode: .path, text: "park"))
+        #expect(page.assets.isEmpty)
+        #expect(page.nextCursor == "next")
+    }
+
     @Test func metadataAppliesLiteralPathAndCombinedFilters() async throws {
         let client = try client { request, body, operation in
             #expect(operation == "searchAssets")

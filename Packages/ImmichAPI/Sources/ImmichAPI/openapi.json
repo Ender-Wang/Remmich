@@ -19545,7 +19545,8 @@
                 "state": "Updated",
                 "description": "An empty string is returned instead of null for backwards compatibility; null will be returned in v4."
               }
-            ]
+            ],
+            "nullable": true
           },
           "endDate": {
             "description": "UTC representation of (local) end date (latest asset)",
@@ -22760,11 +22761,13 @@
           },
           "name": {
             "description": "User name",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "profileImagePath": {
             "description": "Profile image path",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "shouldChangePassword": {
             "description": "Should change password",
@@ -23792,7 +23795,8 @@
           },
           "name": {
             "description": "User name",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "profileChangedAt": {
             "description": "Profile change date",
@@ -23801,7 +23805,8 @@
           },
           "profileImagePath": {
             "description": "Profile image path",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
@@ -24224,11 +24229,13 @@
           },
           "name": {
             "description": "Person name",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "thumbnailPath": {
             "description": "Thumbnail path",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "updatedAt": {
             "description": "Last update date",
@@ -25819,12 +25826,6 @@
             "minimum": 0,
             "type": "integer"
           },
-          "facets": {
-            "items": {
-              "$ref": "#/components/schemas/SearchFacetResponseDto"
-            },
-            "type": "array"
-          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/AssetResponseDto"
@@ -25841,27 +25842,12 @@
                 "state": "Added"
               }
             ]
-          },
-          "total": {
-            "description": "Total number of matching assets",
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer",
-            "x-immich-history": [
-              {
-                "version": "v3.0.0",
-                "state": "Deprecated"
-              }
-            ],
-            "x-immich-state": "Deprecated"
           }
         },
         "required": [
           "count",
-          "facets",
           "items",
-          "nextCursor",
-          "total"
+          "nextCursor"
         ],
         "type": "object"
       },
@@ -26173,15 +26159,11 @@
       },
       "SearchResponseDto": {
         "properties": {
-          "albums": {
-            "$ref": "#/components/schemas/SearchAlbumResponseDto"
-          },
           "assets": {
             "$ref": "#/components/schemas/SearchAssetResponseDto"
           }
         },
         "required": [
-          "albums",
           "assets"
         ],
         "type": "object"
@@ -30764,11 +30746,13 @@
           },
           "name": {
             "description": "User name",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "oauthId": {
             "description": "OAuth ID",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "profileChangedAt": {
             "description": "Profile change date",
@@ -30777,7 +30761,8 @@
           },
           "profileImagePath": {
             "description": "Profile image path",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "quotaSizeInBytes": {
             "description": "Storage quota in bytes",
@@ -31364,7 +31349,8 @@
           },
           "name": {
             "description": "User name",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           },
           "profileChangedAt": {
             "description": "Profile change date",
@@ -31373,7 +31359,8 @@
           },
           "profileImagePath": {
             "description": "Profile image path",
-            "type": "string"
+            "type": "string",
+            "nullable": true
           }
         },
         "required": [
