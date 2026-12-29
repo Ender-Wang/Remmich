@@ -80,6 +80,15 @@
       ],
       "versions": [
         {
+          "version": "1.2.0",
+          "buildVersion": "11",
+          "date": "2026-12-29T12:23:29Z",
+          "localizedDescription": "Connect to Immich 4, find the theatre where you took a photo, or refresh the place names in your library without downloading your thumbnails again.\n\n### ✨ Highlights\n\n#### 🌐 Immich 4 support\n\n- 🔗 **Connect to Immich 4** and switch back to your existing Immich 3 account whenever you like. Thanks to [YazdanRa](https://github.com/Ender-Wang/Remmich/pull/5) for bringing Immich 4 support to Remmich.\n- 🔍 **Search and Videos** now work with Immich 4’s updated results. Search remains available on Immich 3.2 and later.\n\n#### 📍 More precise landmarks with Photon\n\n- 🏛️ **Find the venue** where you took a photo. Remmich checks 58 OpenStreetMap tags to recognize places like a theatre inside a shopping centre or a terminal inside an airport.\n- 🌳 **Keep the park name** alongside a statue or viewpoint, so you can see both the landmark and its surroundings.\n\n> ⚠️ **Already using a custom Photon server?** Go to **Profile → Cache & Storage → Place Cache → Rebuild Place Cache** to apply the improved landmark recognition to existing photos. Your Asset Cache stays untouched.\n",
+          "downloadURL": "https://github.com/Ender-Wang/Remmich/releases/download/v1.2.0/Remmich-v1.2.0-unsigned.ipa",
+          "size": 26119983,
+          "minOSVersion": "26.6"
+        },
+        {
           "version": "1.1.0",
           "buildVersion": "10",
           "date": "2026-12-26T14:42:28Z",
